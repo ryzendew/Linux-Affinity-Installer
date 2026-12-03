@@ -11605,7 +11605,6 @@ class AffinityInstallerGUI(QMainWindow):
                 "jq",
                 "zstd",
                 "dotnet-sdk",
-                "dotnet-sdk-8.0",
                 "dotnet-sdk-10.0",
             ],
             "artix": [
@@ -11623,7 +11622,6 @@ class AffinityInstallerGUI(QMainWindow):
                 "jq",
                 "zstd",
                 "dotnet-sdk",
-                "dotnet-sdk-8.0",
                 "dotnet-sdk-10.0",
             ],
             "cachyos": [
@@ -11641,7 +11639,6 @@ class AffinityInstallerGUI(QMainWindow):
                 "jq",
                 "zstd",
                 "dotnet-sdk",
-                "dotnet-sdk-8.0",
                 "dotnet-sdk-10.0",
             ],
             "endeavouros": [
@@ -11659,7 +11656,6 @@ class AffinityInstallerGUI(QMainWindow):
                 "jq",
                 "zstd",
                 "dotnet-sdk",
-                "dotnet-sdk-8.0",
                 "dotnet-sdk-10.0",
             ],
             "xerolinux": [
@@ -11677,7 +11673,6 @@ class AffinityInstallerGUI(QMainWindow):
                 "jq",
                 "zstd",
                 "dotnet-sdk",
-                "dotnet-sdk-8.0",
                 "dotnet-sdk-10.0",
             ],
             "manjaro": [
@@ -11695,7 +11690,6 @@ class AffinityInstallerGUI(QMainWindow):
                 "jq",
                 "zstd",
                 "dotnet-sdk",
-                "dotnet-sdk-8.0",
                 "dotnet-sdk-10.0",
             ],
             "fedora": [
@@ -11712,7 +11706,6 @@ class AffinityInstallerGUI(QMainWindow):
                 "tar",
                 "jq",
                 "zstd",
-                "dotnet-sdk-8.0",
                 "dotnet-sdk-10.0",
             ],
             "nobara": [
@@ -11729,7 +11722,6 @@ class AffinityInstallerGUI(QMainWindow):
                 "tar",
                 "jq",
                 "zstd",
-                "dotnet-sdk-8.0",
                 "dotnet-sdk-10.0",
             ],
             "opensuse-tumbleweed": [
@@ -11795,7 +11787,7 @@ class AffinityInstallerGUI(QMainWindow):
             return " ".join(shlex.quote(a) for a in commands[self.distro])
         if self.is_ubuntu_family_distro() or self.distro in ("pop", "pikaos"):
             return ("sudo apt install wine winetricks wget curl p7zip-full tar jq "
-                    "zstd dotnet-sdk-8.0")
+                    "zstd dotnet-sdk-10.0")
         return None
 
     def explain_admin_needed(self, missing):
@@ -11847,7 +11839,7 @@ class AffinityInstallerGUI(QMainWindow):
 
                 # .NET SDK packages are installed separately (best-effort) on
                 # openSUSE: zypper resolves the whole transaction as one unit,
-                # so if dotnet-sdk-8.0 becomes temporarily unsatisfiable in the
+                # so if a dotnet-sdk package becomes temporarily unsatisfiable in the
                 # repos (this has happened on Tumbleweed), bundling it with
                 # wine/winetricks/etc would fail the ENTIRE dependency install
                 # and leave the user stuck. The dedicated .NET SDK check/install
@@ -11855,7 +11847,7 @@ class AffinityInstallerGUI(QMainWindow):
                 # and installing whichever SDK is actually available.
                 if self.distro in ("opensuse-tumbleweed", "opensuse-leap"):
                     self.log("Installing .NET SDK packages...", "info")
-                    for dotnet_pkg in ("dotnet-sdk-10.0", "dotnet-sdk-8.0"):
+                    for dotnet_pkg in ("dotnet-sdk-10.0",):
                         dotnet_success, _, dotnet_stderr = self.run_command(
                             ["sudo", "zypper", "install", "-y", dotnet_pkg],
                             check=False,
@@ -12391,13 +12383,13 @@ class AffinityInstallerGUI(QMainWindow):
                 "tar",
                 "jq",
                 "zstd",
-                "dotnet-sdk-8.0",
+                "dotnet-sdk-10.0",
             ]
         )
         if not success:
             self.log("Failed to install remaining dependencies", "error")
             self.log(
-                "Note: dotnet-sdk-8.0 may require Microsoft's repository. You can install it manually if needed.",
+                "Note: dotnet-sdk-10.0 may require Microsoft's repository. You can install it manually if needed.",
                 "warning",
             )
             return False
@@ -12618,7 +12610,7 @@ class AffinityInstallerGUI(QMainWindow):
         )
         remaining_packages += [
             pkg
-            for pkg in ("dotnet-sdk-8.0", "dotnet-sdk-10.0")
+            for pkg in ("dotnet-sdk-10.0",)
             if self._apt_package_available(pkg)
         ]
         success, _, _ = self.run_command(
@@ -12945,7 +12937,6 @@ class AffinityInstallerGUI(QMainWindow):
                 "tar",
                 "jq",
                 "zstd",
-                "dotnet-sdk-8.0",
                 "dotnet-sdk-10.0",
             ]
         )
@@ -19073,8 +19064,8 @@ Would you like to continue with {distro_name} anyway?"""
         except (ValueError, IndexError):
             return (0, 0, 0)
 
-    def _is_version_sufficient(self, version_str, min_major=8):
-        """Check if version is 8.0 or newer"""
+    def _is_version_sufficient(self, version_str, min_major=10):
+        """Check if version is 10.0 or newer (the SDK the patcher builds with)"""
         major, minor, patch = self._parse_version(version_str)
         return major >= min_major
 
@@ -19152,7 +19143,7 @@ Would you like to continue with {distro_name} anyway?"""
         return False
 
     def check_dotnet_sdk(self):
-        """Check if .NET SDK version 8.0 or newer is installed"""
+        """Check if .NET SDK version 10.0 or newer is installed"""
         # First, try to run dotnet --version
         success, stdout, _ = self.run_command(
             ["dotnet", "--version"], check=False, capture=True
@@ -19167,7 +19158,7 @@ Would you like to continue with {distro_name} anyway?"""
                 return True
             else:
                 self.log(
-                    f".NET SDK found but version {version} is too old (need 8.0+)",
+                    f".NET SDK found but version {version} is too old (need 10.0+)",
                     "warning",
                 )
 
@@ -19950,16 +19941,16 @@ Would you like to continue with {distro_name} anyway?"""
                 self.log("Settings patching will be skipped.", "warning")
                 self.log("You can install .NET SDK manually:", "info")
                 if self.distro in ["arch", "cachyos"]:
-                    self.log("  sudo pacman -S dotnet-sdk-8.0", "info")
+                    self.log("  sudo pacman -S dotnet-sdk-10.0", "info")
                 elif self.distro in ["endeavouros", "xerolinux"]:
-                    self.log("  sudo pacman -S dotnet-sdk-8.0", "info")
+                    self.log("  sudo pacman -S dotnet-sdk-10.0", "info")
                 elif self.distro in ["fedora", "nobara"]:
-                    self.log("  sudo dnf install dotnet-sdk-8.0", "info")
+                    self.log("  sudo dnf install dotnet-sdk-10.0", "info")
                 elif self.distro in ["pikaos", "pop", "debian"]:
-                    self.log("  sudo apt install dotnet-sdk-8.0", "info")
+                    self.log("  sudo apt install dotnet-sdk-10.0", "info")
                     self.log("  (May require Microsoft's .NET repository)", "warning")
                 elif self.distro in ["opensuse-tumbleweed", "opensuse-leap"]:
-                    self.log("  sudo zypper install dotnet-sdk-8.0", "info")
+                    self.log("  sudo zypper install dotnet-sdk-10.0", "info")
                 return False
             else:
                 self.log(".NET SDK installed successfully", "success")
@@ -21695,16 +21686,13 @@ Would you like to continue with {distro_name} anyway?"""
         self.log("\n✓ Windows 11 and renderer configuration completed", "success")
         self.end_operation()
 
-    def install_dotnet_sdk(self, version="8.0"):
+    def install_dotnet_sdk(self, version="10.0"):
         """Install .NET SDK based on distribution"""
         try:
             self.log(f"Installing .NET SDK {version}...", "info")
 
             # Determine package name based on version
-            if version == "10.0":
-                package_name = "dotnet-sdk-10.0"
-            else:
-                package_name = "dotnet-sdk-8.0"
+            package_name = f"dotnet-sdk-{version}"
 
             if self.distro in [
                 "pikaos",
@@ -22067,18 +22055,18 @@ Would you like to continue with {distro_name} anyway?"""
                         self.log("Failed to install .NET SDK automatically", "error")
                         self.log("Please install .NET SDK manually:", "info")
                         if self.distro in ["arch", "cachyos"]:
-                            self.log("  sudo pacman -S dotnet-sdk-8.0", "info")
+                            self.log("  sudo pacman -S dotnet-sdk-10.0", "info")
                         elif self.distro in ["endeavouros", "xerolinux"]:
-                            self.log("  sudo pacman -S dotnet-sdk-8.0", "info")
+                            self.log("  sudo pacman -S dotnet-sdk-10.0", "info")
                         elif self.distro in ["fedora", "nobara"]:
-                            self.log("  sudo dnf install dotnet-sdk-8.0", "info")
+                            self.log("  sudo dnf install dotnet-sdk-10.0", "info")
                         elif self.distro in ["pikaos", "pop", "debian"]:
-                            self.log("  sudo apt install dotnet-sdk-8.0", "info")
+                            self.log("  sudo apt install dotnet-sdk-10.0", "info")
                             self.log(
                                 "  (May require Microsoft's .NET repository)", "warning"
                             )
                         elif self.distro in ["opensuse-tumbleweed", "opensuse-leap"]:
-                            self.log("  sudo zypper install dotnet-sdk-8.0", "info")
+                            self.log("  sudo zypper install dotnet-sdk-10.0", "info")
                         self.end_operation()
                         self.show_message(
                             ".NET SDK Required",
