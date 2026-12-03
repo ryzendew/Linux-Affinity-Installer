@@ -14,7 +14,7 @@ The packages below are the system dependencies the Affinity installer needs. The
 
 ```bash
 sudo dnf install wine winetricks wget curl p7zip p7zip-plugins tar jq zstd \
-  dotnet-sdk-8.0 dotnet-sdk-10.0 \
+  dotnet-sdk-10.0 \
   python3-pyqt6
 ```
 
@@ -26,7 +26,7 @@ What these packages do:
 | `wget`, `curl` | Download files during setup |
 | `p7zip`, `p7zip-plugins`, `tar`, `zstd` | Extract the Wine archive |
 | `jq` | Read configuration files |
-| `dotnet-sdk-8.0`, `dotnet-sdk-10.0` | Build the patcher the installer uses |
+| `dotnet-sdk-10.0` | Build the patcher the installer uses |
 | `python3-pyqt6` | The graphical interface of the installer |
 
 ## Step 2: Verify the Installation
@@ -38,7 +38,8 @@ dotnet --list-sdks
 ```
 
 - The first two commands should print file paths. If a line is empty, that package is missing.
-- `dotnet --list-sdks` should list versions `8.x` and `10.x`.
+- `dotnet --list-sdks` should list version `10.x` or newer.
+  (Fedora 45 dropped `dotnet-sdk-8.0`; the installer now only needs 10.0.)
 
 ## Troubleshooting
 
