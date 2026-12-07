@@ -1469,3 +1469,54 @@ def test_winefix_guard_off_added_when_the_key_is_missing(ali, tmp_path):
     config.write_text("[crash-fixes]\npin_plugin_host = true\n")
     ali.winefix_disable_bezier_split_guard(tmp_path)
     assert config.read_text() == "[crash-fixes]\npin_plugin_host = true\n[patches]\nbezier_split_guard = false\n"
+
+
+
+# --------------------------------------------------------------------------- #
+# Paste Sign-in URL (discussion #243)
+# --------------------------------------------------------------------------- #
+
+
+def _sign_in_harness(ali, harness, pasted):
+    for name in ("affinity_launch_base_env", "_inject_canva_callback_entry",
+                 "_extract_affinity_callback_url"):
+        setattr(type(harness), name, inspect.getattr_static(ali.AffinityInstallerGUI, name))
+    app = Path(harness.directory) / "drive_c" / "Program Files" / "Affinity" / "Affinity"
+    app.mkdir(parents=True)
+    (app / "Affinity.exe").write_text("")
+    harness.affinity_v3_exe_path = lambda: app / "Affinity.exe"
+    harness.get_interactive_response = lambda *a, **k: pasted
+    harness.end_operation = lambda: None
+    ran = []
+
+    def run_command(cmd, **kwargs):
+        ran.append((cmd, kwargs.get("env")))
+        return True, "", ""
+
+    harness.run_command = run_command
+    harness.get_winetricks_env = lambda *a, **k: pytest.fail(
+        "the sign-in hand-off must not use winetricks' environment")
+    return app, ran
+
+
+def test_the_sign_in_link_is_handed_over_with_the_launch_environment(ali, harness, monkeypatch):
+    """With winetricks' mscoree= and mshtml= the second Affinity cannot load
+    .NET and exits 53 without handing the link to the running one."""
+    monkeypatch.setenv("WINEDLLOVERRIDES", "mscoree=;mshtml=")
+    url = "affinity://signin/callback?code=" + "x" * 40
+    _app, ran = _sign_in_harness(ali, harness, url)
+    harness._inject_canva_callback_entry()
+    [(cmd, env)] = ran
+    assert cmd[1] == "C:\\Program Files\\Affinity\\Affinity\\Affinity.exe" and cmd[2] == url
+    overrides = env["WINEDLLOVERRIDES"].split(";")
+    assert "mscoree=" not in overrides and "mshtml=" not in overrides
+    assert "d3d12=n,b" in overrides and "d3d12core=n,b" in overrides
+    assert env["WINEPREFIX"] == harness.directory
+
+
+def test_the_mscms_shim_is_kept_in_the_hand_off(ali, harness):
+    url = "affinity://signin/callback?code=" + "y" * 40
+    app, ran = _sign_in_harness(ali, harness, url)
+    (app / "mscms.dll").write_text("")
+    harness._inject_canva_callback_entry()
+    assert "mscms=n,b" in ran[0][1]["WINEDLLOVERRIDES"].split(";")
