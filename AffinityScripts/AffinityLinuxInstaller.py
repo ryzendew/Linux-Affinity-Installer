@@ -13881,7 +13881,10 @@ class AffinityInstallerGUI(QMainWindow):
                 self.log("Could not map the Affinity exe into the prefix.", "warning")
                 return
             wine = self.get_wine_path("wine")
-            env = self.get_winetricks_env()
+            # The launch environment, not winetricks': with its mscoree= and
+            # mshtml= this second Affinity cannot load .NET and exits (code 53)
+            # without handing the link to the running one (#243).
+            env = self.affinity_launch_base_env(exe.parent)
             self.log(f"Handing a {len(url)}-character callback URL to Affinity...", "info")
             success, _, _ = self.run_command(
                 [str(wine), str(windows_exe), url], check=False, env=env, capture=True, timeout=120)
@@ -22734,6 +22737,40 @@ Would you like to continue with {distro_name} anyway?"""
                 "error",
             )
 
+    def affinity_launch_base_env(self, app_dir, mscms=None):
+        """The environment Affinity is started with, before the renderer's and
+        the GPU's: the prefix's Wine, and the DLL overrides for vkd3d-proton
+        (and the mscms shim, when it is there).
+
+        Never winetricks' environment for starting Affinity: its mscoree= and
+        mshtml= overrides keep .NET from loading, so an Affinity started with
+        them exits (code 53) before it can hand a sign-in link to the one that
+        is running (discussion #243)."""
+        env = os.environ.copy()
+
+        # Set PATH to include Wine binaries (only for custom Wine builds)
+        wine_dir = self.get_wine_dir()
+        if wine_dir:
+            env["PATH"] = f"{wine_dir}/bin:{env.get('PATH', '')}"
+        # For system Wine, it's already in PATH
+
+        env["WINE"] = str(self.get_wine_path("wine"))
+        env["WINEPREFIX"] = self.directory
+        env["WINEDEBUG"] = "-all,fixme-all"
+        if mscms is None:
+            mscms = (Path(app_dir) / "mscms.dll").exists()
+        dll_overrides = ["d3d12=n,b", "d3d12core=n,b"] + (["mscms=n,b"] if mscms else [])
+        env["WINEDLLOVERRIDES"] = ";".join(dll_overrides)
+        env.setdefault("DISPLAY", os.environ.get("DISPLAY", ":0"))
+        xauthority = os.environ.get("XAUTHORITY")
+        if xauthority:
+            env["XAUTHORITY"] = xauthority
+
+        wineserver_bin = self.get_wine_path("wineserver")
+        if wineserver_bin.exists():
+            env["WINESERVER"] = str(wineserver_bin)
+        return env
+
     def launch_affinity_v3(self):
         """Launch Affinity v3 with optimized environment variables"""
         self.log(
@@ -22786,35 +22823,11 @@ Would you like to continue with {distro_name} anyway?"""
         self.log("Setting up environment variables...", "info")
 
         synced_mscms_runtime = self.sync_mscms_shim_into_app_dir(affinity_exe.parent, "Affinity")
-        # Prepare environment variables
-        env = os.environ.copy()
-
-        # Set PATH to include Wine binaries (only for custom Wine builds)
-        wine_dir = self.get_wine_dir()
-        if wine_dir:
-            wine_dir_str = str(wine_dir)
-            current_path = env.get("PATH", "")
-            env["PATH"] = f"{wine_dir_str}/bin:{current_path}"
-        # For system Wine, it's already in PATH
-
-        # Set Wine-related environment variables
-        env["WINE"] = str(wine_bin)
-        env["WINEPREFIX"] = self.directory
-        env["WINEDEBUG"] = "-all,fixme-all"
-        dll_overrides = ["d3d12=n,b", "d3d12core=n,b"]
-        if synced_mscms_runtime or (affinity_exe.parent / "mscms.dll").exists():
-            dll_overrides.append("mscms=n,b")
-            if synced_mscms_runtime:
-                self.log("Enabled the local mscms compatibility shim for Affinity", "info")
-        env["WINEDLLOVERRIDES"] = ";".join(dll_overrides)
-        env.setdefault("DISPLAY", os.environ.get("DISPLAY", ":0"))
-        xauthority = os.environ.get("XAUTHORITY")
-        if xauthority:
-            env["XAUTHORITY"] = xauthority
-
-        wineserver_bin = self.get_wine_path("wineserver")
-        if wineserver_bin.exists():
-            env["WINESERVER"] = str(wineserver_bin)
+        if synced_mscms_runtime:
+            self.log("Enabled the local mscms compatibility shim for Affinity", "info")
+        env = self.affinity_launch_base_env(
+            affinity_exe.parent,
+            mscms=bool(synced_mscms_runtime) or (affinity_exe.parent / "mscms.dll").exists())
 
         self.force_wine_x11_driver_if_needed(env)
         # Add GPU selection environment variables if configured
