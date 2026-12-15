@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  native:
+    name: build + test (Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config \
+            libcairo2-dev libpango1.0-dev librsvg2-dev \
+            libx11-dev libwayland-dev libxkbcommon-dev libfontconfig1-dev \
+            libgdk-pixbuf-2.0-dev
+      - name: Set up Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          # Pinned to the exact Zig 0.18 dev build the native code targets.
+          version: 0.18.0-dev.1374+ee68fbe0c
+      - name: Build
+        run: zig build -Drelease=true
+      - name: Test
+        run: zig build test

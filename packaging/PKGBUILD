@@ -1,0 +1,24 @@
+# Maintainer: Affinity on Linux contributors
+pkgname=affinity-on-linux
+pkgver=0.1.0beta
+pkgrel=1
+pkgdesc="Native Zig installer and manager for Affinity on Linux (Wine)"
+arch=('x86_64')
+url="https://github.com/jfacemyer/Linux-Affinity-Manager"
+license=('MIT')
+depends=('cairo' 'pango' 'librsvg' 'fontconfig' 'libx11' 'wayland' 'libxkbcommon' 'gtk3' 'tar' 'curl' 'jq' 'zstd' '7zip')
+makedepends=('zig')
+source=()
+sha256sums=()
+
+build() {
+    cd "$srcdir/.."
+    zig build -Drelease=true
+}
+
+package() {
+    install -Dm755 zig-out/bin/aol "$pkgdir/usr/bin/aol"
+    install -Dm644 packaging/aol.desktop "$pkgdir/usr/share/applications/aol.desktop"
+    install -d "$pkgdir/usr/share/aol"
+    cp -a assets mime icons AffinityHandler wine-dark-theme.reg "$pkgdir/usr/share/aol/" 2>/dev/null || true
+}

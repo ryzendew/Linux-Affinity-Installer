@@ -1,0 +1,5 @@
+NAME="Fedora Linux"
+PRETTY_NAME="Fedora Linux 42 (Workstation Edition)"
+ID=fedora
+ID_LIKE="rhel fedora"
+VERSION_ID="42"

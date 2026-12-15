@@ -20,8 +20,9 @@ try:
     HAVE = hasattr(inst, "WINE_11_19_SHA256")
     HAVE_1118 = hasattr(inst, "WINE_11_18_SHA256")
     HAVE_1120 = hasattr(inst, "WINE_11_20_SHA256")
+    HAVE_120 = hasattr(inst, "WINE_12_0_SHA256")
 except aol.NotAvailable:
-    inst, HAVE, HAVE_1118, HAVE_1120 = None, False, False, False
+    inst, HAVE, HAVE_1118, HAVE_1120, HAVE_120 = None, False, False, False, False
 
 pytestmark = pytest.mark.skipif(not HAVE, reason="installer without the Wine pin")
 
@@ -86,3 +87,14 @@ def test_the_11_20_download_carries_its_own_pin():
     assert "/releases/download/11.20-r" in config["wine_url"]
     assert config["wine_url"].endswith("/ElementalWarrior-wine-11.20.tar.xz")
     assert config["wine_dir_pattern"] == "ElementalWarrior-wine-11.20*"
+
+
+@pytest.mark.skipif(not HAVE_120, reason="installer without Wine 12.0-rc1")
+def test_the_12_0_download_carries_its_own_pin():
+    assert re.fullmatch(r"[0-9a-f]{64}", inst.WINE_12_0_SHA256)
+    assert inst.WINE_12_0_SHA256 != inst.WINE_11_21_SHA256
+    config = inst.AffinityInstallerGUI._get_wine_version_config(None, "12.0")
+    assert config["wine_sha256"] == inst.WINE_12_0_SHA256
+    assert "/releases/download/12.0-rc1-r" in config["wine_url"]
+    assert config["wine_url"].endswith("/ElementalWarrior-wine-12.0-rc1.tar.xz")
+    assert config["wine_dir_pattern"] == "ElementalWarrior-wine-12.0-rc1*"

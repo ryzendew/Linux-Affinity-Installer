@@ -1,0 +1,5 @@
+# os-release fixture|expected id|expected family|expected admin install command
+fedora|fedora|rpm|sudo dnf install -y wine winetricks wget curl p7zip p7zip-plugins tar jq zstd dotnet-sdk-10.0
+ubuntu|ubuntu|apt|sudo apt install wine winetricks wget curl p7zip-full tar jq zstd dotnet-sdk-10.0
+cachyos|cachyos|pacman|sudo pacman -S --needed --noconfirm wine winetricks wget curl p7zip tar jq zstd dotnet-sdk-10.0
+opensuse|opensuse-tumbleweed|zypper|sudo zypper install -y wine winetricks wget curl 7zip tar jq zstd

@@ -8,3 +8,5 @@ AffinityScripts/icons/AffinityPublisher.svg
 AffinityScripts/icons/Designer.svg
 AffinityScripts/icons/Photo.svg
 AffinityScripts/icons/Publisher.svg
+/.zig-cache
+/zig-out

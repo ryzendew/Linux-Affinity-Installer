@@ -1,0 +1,7 @@
+#!/bin/sh
+# AppRun for the Affinity on Linux AppDir: keep our bundled libraries first
+# and pass all arguments to the aol binary.
+HERE="$(dirname "$(readlink -f "$0")")"
+export LD_LIBRARY_PATH="$HERE/usr/lib:$HERE/usr/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}"
+export PATH="$HERE/usr/bin:$PATH"
+exec "$HERE/usr/bin/aol" "$@"

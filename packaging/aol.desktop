@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Affinity on Linux
+Comment=Install and manage native-style Affinity Wine prefixes
+Exec=aol
+Icon=affinity-on-linux
+Terminal=false
+Categories=Graphics;Utility;
+StartupNotify=true
+StartupWMClass=aol
