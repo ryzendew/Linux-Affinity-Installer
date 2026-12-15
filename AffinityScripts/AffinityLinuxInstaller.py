@@ -76,6 +76,12 @@ SIDE_PANEL_MIN_FLOOR = 150
 MIN_WINDOW_WIDTH = 620
 
 
+def _installer_distro_id(raw_id):
+    """Use the same package rules for the PyQt bootstrap and the GUI."""
+    distro = raw_id.lower() if raw_id else raw_id
+    return {"pika": "pikaos", "omarchy": "arch"}.get(distro, distro)
+
+
 def detect_distro_for_install():
     """Detect distribution for package installation"""
     try:
@@ -83,10 +89,7 @@ def detect_distro_for_install():
             content = f.read()
         for line in content.split("\n"):
             if line.startswith("ID="):
-                distro = line.split("=", 1)[1].strip().strip('"').lower()
-                if distro == "pika":
-                    distro = "pikaos"
-                return distro
+                return _installer_distro_id(line.split("=", 1)[1].strip().strip('"'))
     except (IOError, FileNotFoundError):
         pass
     return None
@@ -8431,15 +8434,7 @@ class AffinityInstallerGUI(QMainWindow):
 
             self.raw_distro = raw_distro
             self.distro_like = distro_like
-            self.distro = raw_distro.lower() if raw_distro else raw_distro
-
-            # Normalize "pika" to "pikaos" if detected
-            if self.distro == "pika":
-                self.distro = "pikaos"
-
-            # Normalize "pop" to "pop" if detected
-            if self.distro == "pop":
-                self.distro = "pop"
+            self.distro = _installer_distro_id(raw_distro)
 
             distro_like_tokens = {token.strip().lower() for token in distro_like.replace(",", " ").split() if token.strip()}
             # Some Ubuntu respins (AnduinOS) say only ID_LIKE=debian, but still
@@ -10166,6 +10161,8 @@ class AffinityInstallerGUI(QMainWindow):
         """Format distribution name for display with proper capitalization"""
         if distro is None:
             distro = self.distro
+            if distro == "arch":
+                distro = getattr(self, "raw_distro", None) or distro
 
         # Map lowercase distro IDs to proper display names
         distro_names = {
