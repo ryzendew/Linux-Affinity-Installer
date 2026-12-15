@@ -43,7 +43,7 @@ pub fn managedCheckout(ctx: *const Ctx) ![]const u8 {
 
 fn executablePathAlloc(ctx: *const Ctx) ?[]const u8 {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const n = std.process.executablePath(ctx.io, &buf) catch return null;
+    const n = @import("../platform/paths.zig").executablePath(ctx.io, &buf) catch return null;
     return ctx.alloc.dupe(u8, buf[0..n]) catch null;
 }
 

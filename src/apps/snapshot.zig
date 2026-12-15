@@ -88,7 +88,7 @@ pub fn scriptPath(t: *Task, rc: *const RunCtx) ?[]const u8 {
     // Alongside the executable: dev checkout root, release tarball symlinks,
     // AppDir/system share/aol.
     var ebuf: [std.fs.max_path_bytes]u8 = undefined;
-    if (std.process.executablePath(t.io, &ebuf)) |n| {
+    if (paths_mod.executablePath(t.io, &ebuf)) |n| {
         var dir: ?[]const u8 = std.fs.path.dirname(ebuf[0..n]);
         var depth: usize = 0;
         while (dir) |d| : (depth += 1) {

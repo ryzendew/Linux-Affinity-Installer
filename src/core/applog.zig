@@ -73,9 +73,19 @@ fn openAt(dir: []const u8, name: []const u8, store: []u8, store_len: *usize) ?*F
 pub fn init() void {
     if (log_file != null) return;
     var exe_buf: [512]u8 = undefined;
-    const n = readlink("/proc/self/exe", &exe_buf, exe_buf.len);
-    if (n > 0 and n < exe_buf.len) {
-        const exe = exe_buf[0..@intCast(n)];
+    var exe_opt: ?[]const u8 = null;
+    if (getenv("AOL_APPIMAGE_EXE")) |z| {
+        const p = std.mem.span(z);
+        if (p.len > 0 and p.len < exe_buf.len) {
+            @memcpy(exe_buf[0..p.len], p);
+            exe_opt = exe_buf[0..p.len];
+        }
+    }
+    if (exe_opt == null) {
+        const n = readlink("/proc/self/exe", &exe_buf, exe_buf.len);
+        if (n > 0 and n < exe_buf.len) exe_opt = exe_buf[0..@intCast(n)];
+    }
+    if (exe_opt) |exe| {
         exe_path_len = @min(exe.len, exe_path_buf.len);
         @memcpy(exe_path_buf[0..exe_path_len], exe[0..exe_path_len]);
         if (std.fs.path.dirname(exe)) |dir| {

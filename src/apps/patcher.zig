@@ -371,7 +371,7 @@ pub fn patchAffinityDll(t: *Task, rc: *const RunCtx) !void {
 /// (`<root>/zig-out/bin/aol`) and the tree carries the patch sources.
 fn checkoutRoot(t: *Task) ?[]const u8 {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const n = std.process.executablePath(t.io, &buf) catch return null;
+    const n = @import("../platform/paths.zig").executablePath(t.io, &buf) catch return null;
     const alloc = t.alloc;
     const exe = buf[0..n];
     const exe_dir = std.fs.path.dirname(exe) orelse return null;

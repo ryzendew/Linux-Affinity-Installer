@@ -4,6 +4,23 @@
 
 const std = @import("std");
 
+extern "c" fn getenv(name: [*:0]const u8) ?[*:0]const u8;
+
+/// Executable path. AppRun invokes the dynamic loader directly with
+/// --library-path (so LD_LIBRARY_PATH stays out of child processes), which
+/// makes /proc/self/exe point at ld.so; it exports AOL_APPIMAGE_EXE with the
+/// real binary path so logs, assets and checkout lookups still resolve.
+pub fn executablePath(io: std.Io, buf: []u8) !usize {
+    if (getenv("AOL_APPIMAGE_EXE")) |z| {
+        const p = std.mem.span(z);
+        if (p.len > 0 and p.len <= buf.len) {
+            @memcpy(buf[0..p.len], p);
+            return p.len;
+        }
+    }
+    return std.process.executablePath(io, buf);
+}
+
 /// Read one variable out of the raw POSIX environment block. Returns a
 /// dupe; null when unset or empty.
 pub fn envValue(alloc: std.mem.Allocator, entries: []const [*:0]const u8, key: []const u8) ?[]const u8 {

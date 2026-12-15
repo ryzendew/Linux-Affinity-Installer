@@ -1,7 +1,22 @@
 #!/bin/sh
-# AppRun for the Affinity on Linux AppDir: keep our bundled libraries first
-# and pass all arguments to the aol binary.
+# AppRun for the Affinity on Linux AppDir.
+#
+# Keep the bundled UI libraries private to aol by passing them to the dynamic
+# loader with --library-path instead of exporting LD_LIBRARY_PATH. Exporting
+# LD_LIBRARY_PATH made child tools (xz, tar, 7z, curl, wine, winetricks…)
+# load our bundled libraries too; on rolling distros host xz then failed with
+# errors such as "liblzma.so.5: version `XZ_5.6.0' not found".
 HERE="$(dirname "$(readlink -f "$0")")"
-export LD_LIBRARY_PATH="$HERE/usr/lib:$HERE/usr/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}"
 export PATH="$HERE/usr/bin:$PATH"
+# Invoked via the dynamic loader, /proc/self/exe points at ld.so; tell the
+# app where the real binary lives so logs and bundled assets resolve.
+export AOL_APPIMAGE_EXE="$HERE/usr/bin/aol"
+LIBPATH="$HERE/usr/lib:$HERE/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+for loader in /lib64/ld-linux-x86-64.so.2 /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2; do
+    if [ -x "$loader" ]; then
+        exec "$loader" --library-path "$LIBPATH" "$HERE/usr/bin/aol" "$@"
+    fi
+done
+# Fallback for unusual layouts without the standard dynamic loader path.
+export LD_LIBRARY_PATH="$LIBPATH"
 exec "$HERE/usr/bin/aol" "$@"

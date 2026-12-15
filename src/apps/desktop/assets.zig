@@ -52,7 +52,7 @@ fn hasAssetMarkers(t: *Task, dir: []const u8) bool {
 
 pub fn checkoutRoot(t: *Task) ?[]const u8 {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const n = std.process.executablePath(t.io, &buf) catch return null;
+    const n = paths.executablePath(t.io, &buf) catch return null;
     const exe = buf[0..n];
     const alloc = t.alloc;
     const exe_dir = std.fs.path.dirname(exe) orelse return null;

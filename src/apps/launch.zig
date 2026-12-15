@@ -123,7 +123,7 @@ fn forceWineX11IfWayland(t: *Task, rc: *const RunCtx, env: *std.process.Environ.
 
 fn checkoutRootForShim(t: *Task) ?[]const u8 {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const n = std.process.executablePath(t.io, &buf) catch return null;
+    const n = paths.executablePath(t.io, &buf) catch return null;
     const exe_dir = std.fs.path.dirname(buf[0..n]) orelse return null;
     var dir: ?[]const u8 = exe_dir;
     var depth: usize = 0;

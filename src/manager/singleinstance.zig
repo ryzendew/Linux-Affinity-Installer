@@ -203,7 +203,7 @@ fn containsIgnoreCase(hay: []const u8, needle: []const u8) bool {
 fn isManagerCmdline(ctx: *const Ctx, line: []const u8) bool {
     if (containsIgnoreCase(line, "python")) return true;
     var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const exe = std.process.executablePath(ctx.io, &buf) catch return false;
+    const exe = @import("../platform/paths.zig").executablePath(ctx.io, &buf) catch return false;
     const base = std.fs.path.basename(buf[0..exe]);
     return base.len > 0 and std.mem.indexOf(u8, line, base) != null;
 }
