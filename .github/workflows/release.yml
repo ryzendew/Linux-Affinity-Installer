@@ -1,0 +1,158 @@
+name: Linux release
+
+# Manual-only workflow: trigger it from the Actions tab. Nothing runs on push.
+# The build job tests and packages the AppImage; the release job publishes it
+# as a GitHub prerelease for the version in src/version.zig (currently 0.1.1).
+# Run with release=false for a plain build+test+package without publishing.
+# The ref input lets a workflow kept on main build and test a PR branch
+# without merging the PR first.
+#
+# The release contains the single-file AppImage (all non-core UI libraries
+# bundled inside):
+#   AffinityOnLinux-<version>-x86_64.AppImage      versioned release AppImage
+#   AffinityOnLinux-x86_64.AppImage                stable alias for bootstrap "latest"
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Git ref (branch, tag, or commit) to build and release'
+        required: false
+        default: 'New-Installer-Beta'
+        type: string
+      release:
+        description: 'Publish GitHub release using version from src/version.zig'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  ZIG_VERSION: '0.18.0-dev.1374+ee68fbe0c'
+
+jobs:
+  build:
+    name: build + test + AppImage (Ubuntu 24.04)
+    # Ubuntu 24.04 is the minimum supported distribution; building there
+    # keeps the glibc baseline aligned with it while the AppImage bundles the
+    # other shared libraries for portability across supported distros.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.ref_name }}
+      - name: Install build and packaging dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config \
+            libcairo2-dev libpango1.0-dev librsvg2-dev \
+            libx11-dev libwayland-dev libxkbcommon-dev libfontconfig1-dev \
+            libgdk-pixbuf-2.0-dev \
+            squashfs-tools
+      - name: Set up Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - name: Test
+        run: zig build test
+      - name: Install AppImage tooling
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/appimagetool.AppImage \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x /tmp/appimagetool.AppImage
+          (cd /tmp && /tmp/appimagetool.AppImage --appimage-extract >/dev/null)
+          sudo tee /usr/local/bin/appimagetool >/dev/null <<'WRAPPER'
+          #!/bin/sh
+          exec /tmp/squashfs-root/AppRun "$@"
+          WRAPPER
+          sudo chmod +x /usr/local/bin/appimagetool
+          appimagetool --version
+      - name: Build release artifacts
+        env:
+          AOL_CPU: x86_64_v2
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n 's/^[[:space:]]*pub const string = "\([^"]*\)";/\1/p' src/version.zig | head -n 1)"
+          test -n "$VERSION"
+          echo "Building version: $VERSION"
+          ./packaging/build-release.sh
+          ls -lh zig-out/release
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: release
+          path: |
+            zig-out/release/*.AppImage
+          if-no-files-found: error
+
+  release:
+    name: publish GitHub Release
+    runs-on: ubuntu-24.04
+    needs: build
+    if: inputs.release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.ref_name }}
+          fetch-depth: 0
+      - name: Resolve version and ensure tag
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+          else
+            VERSION="$(sed -n 's/^[[:space:]]*pub const string = "\([^"]*\)";/\1/p' src/version.zig | head -n 1)"
+            test -n "$VERSION"
+            TAG="$VERSION"
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "ARCH=$(uname -m)" >> "$GITHUB_ENV"
+          echo "Release $TAG (version $VERSION)"
+          BUILD_SHA="$(git rev-parse HEAD)"
+          echo "BUILD_SHA=$BUILD_SHA" >> "$GITHUB_ENV"
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            echo "Tag $TAG already exists, reusing it."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            if git ls-remote --tags origin | grep -q "refs/tags/${TAG}$"; then
+              echo "Tag $TAG already exists, moving it to this build."
+              git tag -f "$TAG" "$BUILD_SHA"
+              git push --force origin "$TAG"
+            else
+              git tag "$TAG" "$BUILD_SHA"
+              git push origin "$TAG"
+            fi
+          fi
+      - uses: actions/download-artifact@v5
+        with:
+          name: release
+          path: dist
+      - name: Add stable bootstrap asset name
+        run: |
+          set -euo pipefail
+          cd dist
+          test -f "AffinityOnLinux-${VERSION}-${ARCH}.AppImage"
+          cp "AffinityOnLinux-${VERSION}-${ARCH}.AppImage" "AffinityOnLinux-${ARCH}.AppImage"
+          ls -lh
+      - name: Publish release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.TAG }}
+          name: ${{ env.TAG }}
+          draft: false
+          prerelease: true
+          make_latest: false
+          files: |
+            dist/AffinityOnLinux-*.AppImage
+          fail_on_unmatched_files: true
+          overwrite_files: true
+          generate_release_notes: true
