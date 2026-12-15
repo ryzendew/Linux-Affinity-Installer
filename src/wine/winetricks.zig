@@ -438,11 +438,67 @@ pub fn buildWinetricksEnv(t: *task_mod.Task, rc: *const RunCtx) !std.process.Env
 const ActivityCtx = struct {
     t: *task_mod.Task,
     prefix: []const u8,
+    /// winetricks' shared download cache; file growth counts as progress while
+    /// the prefix itself is untouched (e.g. a slow installer download).
+    cache: ?[]const u8 = null,
 };
+
+const CacheStamp = struct {
+    newest_ns: i128 = 0,
+    total_size: u64 = 0,
+};
+
+fn scanCacheStamp(io: Io, path: []const u8, depth: usize, stamp: *CacheStamp) void {
+    var dir = Io.Dir.openDirAbsolute(io, path, .{ .iterate = true }) catch return;
+    defer dir.close(io);
+    var it = dir.iterate();
+    while (it.next(io) catch null) |entry| {
+        var pbuf: [std.fs.max_path_bytes]u8 = undefined;
+        const child = std.fmt.bufPrint(&pbuf, "{s}/{s}", .{ path, entry.name }) catch continue;
+        if (entry.kind == .directory) {
+            if (depth < 2) scanCacheStamp(io, child, depth + 1, stamp);
+            continue;
+        }
+        const st = Io.Dir.cwd().statFile(io, child, .{}) catch continue;
+        if (st.mtime.nanoseconds > stamp.newest_ns) stamp.newest_ns = st.mtime.nanoseconds;
+        stamp.total_size +%= st.size;
+    }
+}
+
+fn winetricksCachePath(alloc: std.mem.Allocator, env: *const std.process.Environ.Map) ?[]const u8 {
+    for ([_][]const u8{ "W_CACHE", "WINETRICKS_CACHE" }) |key| {
+        if (env.get(key)) |v| {
+            const t = std.mem.trim(u8, v, " \t\r\n");
+            if (t.len > 0) return alloc.dupe(u8, t) catch null;
+        }
+    }
+    if (env.get("XDG_CACHE_HOME")) |v| {
+        const t = std.mem.trimEnd(u8, std.mem.trim(u8, v, " \t\r\n"), "/");
+        if (t.len > 0) return std.fmt.allocPrint(alloc, "{s}/winetricks", .{t}) catch null;
+    }
+    if (env.get("HOME")) |v| {
+        const t = std.mem.trimEnd(u8, std.mem.trim(u8, v, " \t\r\n"), "/");
+        if (t.len > 0) return std.fmt.allocPrint(alloc, "{s}/.cache/winetricks", .{t}) catch null;
+    }
+    return null;
+}
 
 fn activityProbeCb(opaque_ctx: ?*anyopaque) u64 {
     const self: *ActivityCtx = @ptrCast(@alignCast(opaque_ctx.?));
-    return proc_mod.prefixActivity(self.t.alloc, self.t.io, self.prefix);
+    var snap = proc_mod.prefixActivity(self.t.alloc, self.t.io, self.prefix);
+    var stamp = CacheStamp{};
+    var pbuf: [std.fs.max_path_bytes]u8 = undefined;
+    if (std.fmt.bufPrint(&pbuf, "{s}/winetricks.log", .{self.prefix})) |p| {
+        if (Io.Dir.cwd().statFile(self.t.io, p, .{})) |st| {
+            if (st.mtime.nanoseconds > stamp.newest_ns) stamp.newest_ns = st.mtime.nanoseconds;
+            stamp.total_size +%= st.size;
+        } else |_| {}
+    } else |_| {}
+    if (self.cache) |cd| scanCacheStamp(self.t.io, cd, 0, &stamp);
+    const newest_u: u128 = @bitCast(stamp.newest_ns);
+    const mix: u64 = (stamp.total_size *% 0x9E3779B97F4A7C15) ^ @as(u64, @truncate(newest_u));
+    snap +%= mix;
+    return snap;
 }
 
 fn activitySnapshotCb(opaque_ctx: ?*anyopaque) void {
@@ -450,20 +506,88 @@ fn activitySnapshotCb(opaque_ctx: ?*anyopaque) void {
     proc_mod.logPrefixSnapshot(self.t, self.prefix);
 }
 
-/// `run_command_streaming(..., stall_timeout=600, activity_probe=..., hard_limit=2700)`:
+/// `run_command_streaming(..., stall_timeout=180, activity_probe=..., hard_limit=2700)`:
 /// a quiet .NET installer still counts as working while its Wine processes
-/// use CPU or write files; 45 min is the absolute backstop.
+/// use CPU or write files (including winetricks' download cache); 45 min is
+/// the absolute backstop. A heartbeat every 30 s makes a genuinely stuck verb
+/// visible in real time instead of silently sitting behind a progress bar.
 fn runMonitoredVerb(t: *task_mod.Task, argv: []const []const u8, stall: std.Io.Clock.Duration, env: *const std.process.Environ.Map, rc: *const RunCtx) !void {
-    var activity = ActivityCtx{ .t = t, .prefix = rc.prefix_path };
+    const cache = winetricksCachePath(t.alloc, env);
+    defer if (cache) |c| t.alloc.free(c);
+    var activity = ActivityCtx{ .t = t, .prefix = rc.prefix_path, .cache = cache };
     const monitor = process_mod.StreamMonitor{
         .activity_probe = &activityProbeCb,
         .activity_ctx = &activity,
-        .probe_interval = .{ .raw = .fromSeconds(60), .clock = .awake },
+        .probe_interval = .{ .raw = .fromSeconds(15), .clock = .awake },
+        .heartbeat_interval = .{ .raw = .fromSeconds(30), .clock = .awake },
         .hard_limit = .{ .raw = .fromSeconds(2700), .clock = .awake },
+        .display_cmd = if (argv.len > 0) argv[argv.len - 1] else "winetricks",
         .snapshot_ctx = &activity,
         .snapshot = &activitySnapshotCb,
     };
     return t.runCommandEnvMonitored(argv, stall, env, null, monitor);
+}
+
+fn pathExists(io: Io, path: []const u8) bool {
+    _ = Io.Dir.cwd().statFile(io, path, .{}) catch return false;
+    return true;
+}
+
+fn containsIgnoreCase(hay: []const u8, needle: []const u8) bool {
+    if (needle.len == 0) return true;
+    if (hay.len < needle.len) return false;
+    var i: usize = 0;
+    while (i + needle.len <= hay.len) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(hay[i .. i + needle.len], needle)) return true;
+    }
+    return false;
+}
+
+/// Whether the result of a verb is present in the prefix. Used after a
+/// reported failure/hang so a component that actually landed is not needlessly
+/// uninstalled/reinstalled, and at the end as a final all-components gate.
+fn componentInstalled(alloc: std.mem.Allocator, io: Io, rc: *const RunCtx, verb: []const u8) bool {
+    if (std.mem.eql(u8, verb, "dotnet48")) return hasDotnet48(alloc, rc, io);
+    if (std.mem.eql(u8, verb, "corefonts")) {
+        for ([_][]const u8{ "arial.ttf", "times.ttf", "cour.ttf" }) |name| {
+            var buf: [std.fs.max_path_bytes]u8 = undefined;
+            const p = std.fmt.bufPrint(&buf, "{s}/drive_c/windows/Fonts/{s}", .{ rc.prefix_path, name }) catch return false;
+            if (!pathExists(io, p)) return false;
+        }
+        return true;
+    }
+    if (std.mem.eql(u8, verb, "tahoma")) {
+        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        const p = std.fmt.bufPrint(&buf, "{s}/drive_c/windows/Fonts/tahoma.ttf", .{rc.prefix_path}) catch return false;
+        return pathExists(io, p);
+    }
+    if (std.mem.eql(u8, verb, "vcrun2022")) {
+        for ([_][]const u8{ "system32", "syswow64" }) |sub| {
+            var buf: [std.fs.max_path_bytes]u8 = undefined;
+            const p = std.fmt.bufPrint(&buf, "{s}/drive_c/windows/{s}/vcruntime140.dll", .{ rc.prefix_path, sub }) catch continue;
+            if (pathExists(io, p)) return true;
+        }
+        return false;
+    }
+    if (std.mem.eql(u8, verb, "msxml3")) {
+        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        const p = std.fmt.bufPrint(&buf, "{s}/drive_c/windows/system32/msxml3.dll", .{rc.prefix_path}) catch return false;
+        return pathExists(io, p);
+    }
+    if (std.mem.eql(u8, verb, "msxml6")) {
+        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        const p = std.fmt.bufPrint(&buf, "{s}/drive_c/windows/system32/msxml6.dll", .{rc.prefix_path}) catch return false;
+        return pathExists(io, p);
+    }
+    if (std.mem.startsWith(u8, verb, "renderer=")) {
+        const val = std.mem.trimStart(u8, verb["renderer=".len..], " \t\r\n");
+        const got = reg.readValue(alloc, io, rc.prefix_path, "HKCU", "Software\\Wine\\Direct3D", "renderer") orelse return false;
+        return switch (got) {
+            .str => |s2| containsIgnoreCase(s2, val),
+            else => false,
+        };
+    }
+    return false;
 }
 
 fn runOneVerb(t: *task_mod.Task, rc: *const RunCtx, c: *const Component) !bool {
@@ -478,35 +602,50 @@ fn runOneVerb(t: *task_mod.Task, rc: *const RunCtx, c: *const Component) !bool {
     const argv = try buildCommand(t.alloc, c.verb);
     defer t.alloc.free(argv);
     t.logLineFmt("   winetricks {s}", .{c.verb});
-    const stall: std.Io.Clock.Duration = .{ .raw = .fromSeconds(600), .clock = .awake };
-    var ok = true;
-    runMonitoredVerb(t, argv, stall, &env, rc) catch |err| {
-        if (err == error.Cancelled) return error.Cancelled;
-        ok = false;
-    };
-
-    // The .NET installers' 32-bit setups crash intermittently under Wine 11's
-    // new WoW64; clean runs of the same verb succeed. Once more, from a
-    // stopped prefix, before giving up on one Affinity needs. A stall gets
-    // the retry too.
-    if (!ok and (rc.retry_all_components or std.mem.startsWith(u8, c.verb, "dotnet")) and !t.cancelled()) {
-        const how: []const u8 = if (t.last_command_stalled) "stalled" else "failed";
-        t.logLineFmt("   '{s}' {s}; stopping the prefix's Wine and trying once more", .{ c.verb, how });
-        log.warn("winetricks verb '{s}' {s} — retrying once", .{ c.verb, how });
-        stopPrefixWine(t, &env);
-        ok = true;
+    const stall: std.Io.Clock.Duration = .{ .raw = .fromSeconds(180), .clock = .awake };
+    const max_attempts: usize = 3;
+    var attempts: usize = 1;
+    var ok = false;
+    while (true) {
+        t.last_command_stalled = false;
+        var failed = false;
         runMonitoredVerb(t, argv, stall, &env, rc) catch |err| {
             if (err == error.Cancelled) return error.Cancelled;
-            ok = false;
+            failed = true;
         };
-    }
-    // dotnet48 may be registered even when its last waiter failed
-    if (!ok and std.mem.eql(u8, c.verb, "dotnet48") and !t.cancelled()) {
-        if (hasDotnet48(t.alloc, rc, t.io)) {
-            t.logLine("   'dotnet48' reported a problem, but .NET Framework 4.8 is installed");
-            log.warn("winetricks 'dotnet48' reported a problem, but .NET 4.8 is registered — continuing", .{});
+        if (!failed) {
             ok = true;
+            break;
         }
+        if (t.cancelled()) return error.Cancelled;
+
+        // A verb can finish its install and still report an error/hang while a
+        // waiter is being torn down (.NET 4.8 especially). Trust the prefix,
+        // not the exit code, when we can verify the component.
+        if (componentInstalled(t.alloc, t.io, rc, c.verb)) {
+            t.logLineFmt("   winetricks '{s}' reported a problem, but {s} is installed", .{ c.verb, c.display });
+            log.warn("winetricks '{s}' reported a problem, but the component is present — continuing", .{c.verb});
+            ok = true;
+            break;
+        }
+
+        const stalled = t.last_command_stalled;
+        if (attempts < max_attempts) {
+            attempts += 1;
+            if (stalled) {
+                t.logLineFmt("   winetricks '{s}' is stuck — stopping only this prefix's Wine and restarting it ({d}/{d})…", .{ c.verb, attempts, max_attempts });
+                log.warn("winetricks verb '{s}' stalled — restarting it ({d}/{d})", .{ c.verb, attempts, max_attempts });
+            } else {
+                t.logLineFmt("   winetricks '{s}' failed — stopping this prefix's Wine and retrying it ({d}/{d})…", .{ c.verb, attempts, max_attempts });
+                log.warn("winetricks verb '{s}' failed — retrying it ({d}/{d})", .{ c.verb, attempts, max_attempts });
+            }
+            stopPrefixWine(t, &env);
+            continue;
+        }
+        const how: []const u8 = if (stalled) "still stuck" else "failed";
+        t.logLineFmt("   winetricks '{s}' is required for Affinity and {s} after {d} attempts", .{ c.verb, how, attempts });
+        log.warn("winetricks required verb '{s}' {s} after {d} attempts", .{ c.verb, how, attempts });
+        break;
     }
     return ok;
 }
@@ -539,7 +678,10 @@ fn runVerbStep(t: *task_mod.Task, ctx: ?*const anyopaque) anyerror!void {
     }
 
     const ok = try runOneVerb(t, rc, c);
-    if (!ok) t.logLineFmt("   '{s}' failed — continuing with the rest", .{c.verb});
+    if (!ok) {
+        t.logLineFmt("   {s} is required for Affinity and could not be installed", .{c.display});
+        return error.Failed;
+    }
 }
 
 /// MSXML 3 and 6 share one display row in the plans; run both verbs.
@@ -549,7 +691,8 @@ fn runMsxmlStep(t: *task_mod.Task, ctx: ?*const anyopaque) anyerror!void {
     for ([_]*const Component{ &msxml3, &msxml6 }) |c| {
         t.logLineFmt("   Installing {s}…", .{c.display});
         if (!(try runOneVerb(t, rc, c))) {
-            t.logLineFmt("   '{s}' failed — continuing with the rest", .{c.verb});
+            t.logLineFmt("   {s} is required for Affinity and could not be installed", .{c.display});
+            return error.Failed;
         }
     }
 }
@@ -622,6 +765,20 @@ fn finishWineConfigStep(t: *task_mod.Task, ctx: ?*const anyopaque) anyerror!void
         {
             t.logLine("   Ubuntu-family systems use Wine 12.0-rc1 by default; if winetricks stalls, switch to Wine 11.21 and try again.");
         }
+        t.logLine("   aborting before launching the Affinity installer.");
+        return error.Failed;
+    }
+    // Every required Windows component must really be present; a missing
+    // runtime would leave Affinity broken even though the install "finished".
+    var missing_any = false;
+    for ([_][]const u8{ "corefonts", "vcrun2022", "msxml3", "msxml6", "tahoma" }) |verb| {
+        if (!componentInstalled(t.alloc, t.io, rc, verb)) {
+            t.logLineFmt("   required Windows component '{s}' is missing from the prefix", .{verb});
+            log.warn("prefix {s}: required component '{s}' missing at final verification", .{ rc.prefix_path, verb });
+            missing_any = true;
+        }
+    }
+    if (missing_any) {
         t.logLine("   aborting before launching the Affinity installer.");
         return error.Failed;
     }

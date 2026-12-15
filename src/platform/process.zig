@@ -133,6 +133,9 @@ pub const StreamMonitor = struct {
     activity_probe: ?*const fn (ctx: ?*anyopaque) u64 = null,
     activity_ctx: ?*anyopaque = null,
     probe_interval: Clock.Duration = .{ .raw = .fromSeconds(60), .clock = .awake },
+    /// While a command is quiet, emit a status line this often so the log
+    /// shows whether Wine is still making progress or waiting on something.
+    heartbeat_interval: ?Clock.Duration = null,
     hard_limit: ?Clock.Duration = null,
     display_cmd: []const u8 = "",
     log_ctx: ?*anyopaque = null,
@@ -209,6 +212,9 @@ pub fn streamOutputMonitored(
     var last_activity: u64 = 0;
     var probe_interval_ns: i96 = mon.probe_interval.raw.nanoseconds;
     if (probe_interval_ns <= 0) probe_interval_ns = 60 * std.time.ns_per_s;
+    const heartbeat_ns: i96 = if (mon.heartbeat_interval) |hb| hb.raw.nanoseconds else 0;
+    var next_heartbeat_ns: i96 = if (has_mon and heartbeat_ns > 0) heartbeat_ns else 0;
+    var activity_since_heartbeat = false;
     if (has_mon) {
         if (mon.activity_probe) |probe| {
             last_activity = probe(mon.activity_ctx);
@@ -246,7 +252,8 @@ pub fn streamOutputMonitored(
                         last_activity = snap;
                         last = now;
                         warned_stall = false;
-                        if (!quiet_noted and elapsed_ns >= 2 * probe_interval_ns) {
+                        activity_since_heartbeat = true;
+                        if (heartbeat_ns == 0 and !quiet_noted and elapsed_ns >= 2 * probe_interval_ns) {
                             quiet_noted = true;
                             monitorLog(&mon, "  '{s}' is quiet but still working (using CPU or writing files)...", .{mon.display_cmd});
                         }
@@ -255,6 +262,22 @@ pub fn streamOutputMonitored(
             }
         }
         const idle_ns = last.durationTo(now).raw.nanoseconds;
+        if (has_mon and heartbeat_ns > 0 and elapsed_ns >= next_heartbeat_ns) {
+            next_heartbeat_ns = elapsed_ns + heartbeat_ns;
+            if (activity_since_heartbeat) {
+                monitorLog(&mon, "  {s} still running ({d}s elapsed — CPU/file activity seen).", .{
+                    mon.display_cmd,
+                    @divTrunc(elapsed_ns, std.time.ns_per_s),
+                });
+                activity_since_heartbeat = false;
+            } else if (idle_ns >= probe_interval_ns) {
+                monitorLog(&mon, "  {s} still quiet ({d}s without output or prefix activity; stall restart at {d}s).", .{
+                    mon.display_cmd,
+                    @divTrunc(idle_ns, std.time.ns_per_s),
+                    @divTrunc(stall_ns, std.time.ns_per_s),
+                });
+            }
+        }
         if (idle_ns >= stall_ns) {
             if (has_mon) {
                 monitorLog(&mon, "  ✗ No output from '{s}' for {d}s — assuming it is stuck and stopping it.", .{
@@ -309,6 +332,7 @@ pub fn streamOutputMonitored(
                 log.appendSlice(alloc, buf[0..got]) catch return error.OutOfMemory;
                 if (sink) |sk| if (sk.onBytes) |cb| cb(sk.ctx, buf[0..got]);
                 last = Clock.Timestamp.now(io, .awake);
+                activity_since_heartbeat = true;
             }
             i += 1;
         }
