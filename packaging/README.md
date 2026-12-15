@@ -1,7 +1,7 @@
 # Packaging the native app
 
 The rewrite produces one binary, `zig-out/bin/aol`. The release version is
-`src/version.zig` (`0.1.0-beta`; the first line is read by packaging and CI).
+`src/version.zig` (`0.1.1`; the first line is read by packaging and CI).
 
 - `zig build -Drelease=true` — the release binary (Zig 0.18's
   `standardOptimizeOption` preferred mode). Use `-Dcpu=x86_64_v2` for the
@@ -17,16 +17,16 @@ The rewrite produces one binary, `zig-out/bin/aol`. The release version is
 - `packaging/bootstrap.sh` — the curl-pipe bootstrap: downloads the release
   AppImage into `~/.local/share/AffinityOnLinux/aol/aol.AppImage`, links
   `~/.local/bin/aol` and runs it. Release tag/version defaults to the latest
-  GitHub release; `AOL_VERSION=0.1.0-beta` selects a specific tag.
+  GitHub release; `AOL_VERSION=0.1.1` selects a specific tag.
 - `packaging/PKGBUILD` — starter Arch package recipe.
 - `.github/workflows/ci.yml` — automatic build+test on pushes/PRs (Ubuntu
   24.04, pinned Zig 0.18 dev toolchain).
 - `.github/workflows/release.yml` — manual-only GitHub Actions workflow
   modelled on Event-Horizon-cafe: Actions → Linux release → Run workflow.
   With `release=false` it builds, tests and uploads the AppImage as a workflow
-  artifact; with `release=true` it also creates/reuses the `0.1.0-beta` tag
-  and publishes the GitHub Release with
-  `AffinityOnLinux-0.1.0-beta-x86_64.AppImage` and the stable
+  artifact; with `release=true` it also creates/reuses the `0.1.1` tag
+  and publishes the GitHub prerelease with
+  `AffinityOnLinux-0.1.1-x86_64.AppImage` and the stable
   `AffinityOnLinux-x86_64.AppImage` bootstrap alias. The AppImage build job
   uses Ubuntu 24.04 (the minimum supported distribution) and targets
   x86-64-v2.

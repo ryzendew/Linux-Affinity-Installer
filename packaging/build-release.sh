@@ -28,7 +28,7 @@ fi
 if [ -z "${VERSION:-}" ]; then
     VERSION="$(sed -n 's/^[[:space:]]*pub const string = "\\([^"]*\\)";/\\1/p' src/version.zig | head -n 1)"
 fi
-VERSION="${VERSION:-0.1.0-beta}"
+VERSION="${VERSION:-0.1.1}"
 ARCH="${ARCH:-$(uname -m)}"
 
 if ! command -v appimagetool >/dev/null 2>&1; then

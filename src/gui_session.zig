@@ -228,6 +228,13 @@ pub fn runShot(io: std.Io, win: anytype, app: *app_mod.App, page: ?[]const u8, r
         if (std.mem.eql(u8, pg, "renderer")) app.openForm("Set Windows 11 + Renderer");
         if (std.mem.eql(u8, pg, "uninstalled")) app.openUninstallCompleteDialog();
         if (std.mem.eql(u8, pg, "omarchy")) app.openOmarchyWarning();
+        if (std.mem.eql(u8, pg, "pastelink")) {
+            app.openForm("Paste Link");
+            const sample = "https://login.canva.com/return?state=test&url=affinity%3A%2F%2Fsign-in%3Fcode%3Dvery-long-test-code";
+            const n = @min(sample.len, app.dlg_texts[0].len);
+            @memcpy(app.dlg_texts[0][0..n], sample[0..n]);
+            app.dlg_text_lens[0] = n;
+        }
     }
     // optionally start a real engine task and tick the UI into mid-run state
     if (run_action) |act| {

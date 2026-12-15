@@ -1,18 +1,15 @@
 name: Linux release
 
-# Runs on pushes to the beta branch and on manual workflow_dispatch. The
-# build job tests and packages the AppImage; the release job publishes it as a
-# GitHub Release for the version in src/version.zig (currently 0.1.0-beta).
-# Manual runs can set release=false for a plain build+test+package.
+# Manual-only workflow: trigger it from the Actions tab. Nothing runs on push.
+# The build job tests and packages the AppImage; the release job publishes it
+# as a GitHub prerelease for the version in src/version.zig (currently 0.1.1).
+# Run with release=false for a plain build+test+package without publishing.
 #
 # The release contains the single-file AppImage (all non-core UI libraries
 # bundled inside):
 #   AffinityOnLinux-<version>-x86_64.AppImage      versioned release AppImage
 #   AffinityOnLinux-x86_64.AppImage                stable alias for bootstrap "latest"
 on:
-  push:
-    branches:
-      - New-Installer-Beta
   workflow_dispatch:
     inputs:
       release:
@@ -87,7 +84,7 @@ jobs:
     name: publish GitHub Release
     runs-on: ubuntu-24.04
     needs: build
-    if: github.event_name == 'push' || inputs.release
+    if: inputs.release
     permissions:
       contents: write
     steps:
@@ -140,8 +137,8 @@ jobs:
           tag_name: ${{ env.TAG }}
           name: ${{ env.TAG }}
           draft: false
-          prerelease: false
-          make_latest: true
+          prerelease: true
+          make_latest: false
           files: |
             dist/AffinityOnLinux-*.AppImage
           fail_on_unmatched_files: true

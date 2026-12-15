@@ -2,7 +2,7 @@
 # Tiny curl-pipe bootstrap for the native Affinity on Linux AppImage.
 #   curl -fsSL https://raw.githubusercontent.com/jfacemyer/Linux-Affinity-Manager/main/packaging/bootstrap.sh | sh
 # Environment overrides:
-#   AOL_VERSION=0.1.0-beta   release tag/version to fetch
+#   AOL_VERSION=0.1.1   release tag/version to fetch
 #   AOL_TAG=<tag>            tag when it differs from AOL_VERSION
 #   AOL_REPO=<owner>/<repo>  GitHub repository (default jfacemyer/Linux-Affinity-Manager)
 #   AOL_RELEASE_URL=<url>    download this AppImage directly (testing/offline)

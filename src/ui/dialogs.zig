@@ -173,23 +173,30 @@ pub fn drawDialog(app: anytype, cr: ?*cairo.cairo_t, fw: f64, fh: f64) void {
                     app.strokeRound(cr, dx + 20.5, y + 0.5, box_w - 1, 33, 10, if (focused) pal().ac else pal().edge, 1);
                     app.register(dx + 20, y, box_w, 34, ID_DLG_TEXT0 + @as(u32, @intCast(ti)));
                     if (val.len > 0) {
-                        // show the tail (the filename) when the path is long
-                        var vbuf: [240]u8 = undefined;
-                        var shown = val;
-                        var bw = app.textSize(cr, F_REG, shown).w;
                         const max_w = box_w - 20;
-                        if (bw > max_w) {
-                            var keep: usize = 4;
-                            while (keep < val.len) : (keep += 1) {
-                                const s = std.fmt.bufPrint(&vbuf, "…{s}", .{val[val.len - keep ..]}) catch break;
-                                bw = app.textSize(cr, F_REG, s).w;
-                                if (bw <= max_w) {
-                                    shown = s[0..s.len];
-                                    break;
+                        const line_h = app.textSize(cr, F_REG, "Ag").h;
+                        if (is_file) {
+                            // file paths show the tail (the filename) when long
+                            var vbuf: [240]u8 = undefined;
+                            var shown = val;
+                            var bw = app.textSize(cr, F_REG, shown).w;
+                            if (bw > max_w) {
+                                var keep: usize = 4;
+                                while (keep < val.len) : (keep += 1) {
+                                    const s = std.fmt.bufPrint(&vbuf, "…{s}", .{val[val.len - keep ..]}) catch break;
+                                    bw = app.textSize(cr, F_REG, s).w;
+                                    if (bw <= max_w) {
+                                        shown = s[0..s.len];
+                                        break;
+                                    }
                                 }
                             }
+                            app.text(cr, dx + 30, y + (34 - line_h) / 2 + 2, F_REG, shown, pal().tx);
+                        } else {
+                            // free-text values (URLs, names) show the start with
+                            // a trailing ellipsis instead of the old filename-style tail
+                            app.textElided(cr, dx + 30, y + (34 - line_h) / 2 + 2, F_REG, val, pal().tx, max_w);
                         }
-                        app.text(cr, dx + 30, y + (34 - app.textSize(cr, F_REG, shown).h) / 2 + 2, F_REG, shown, pal().tx);
                     }
                     if (is_file) {
                         const bxx = dx + 20 + box_w + 8;
