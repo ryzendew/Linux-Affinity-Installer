@@ -200,9 +200,21 @@ pub fn modalButton(
             edge = if (hot) pal().ok else pal().edge;
         },
     }
+    const pressed = enabled and hot and app.mouse_down;
     app.fillRound(cr, x, y, bw, bh, 8, fill);
+    if (enabled and hot) {
+        const overlay: Col = if (pressed)
+            rgb.alpha(rgb.hex(0x000000), 0.14)
+        else switch (style) {
+            .secondary => rgb.alpha(pal().tx, 0.06),
+            .danger => rgb.alpha(pal().bad, 0.10),
+            .primary, .success => rgb.alpha(rgb.hex(0xFFFFFF), 0.17),
+        };
+        app.fillRound(cr, x, y, bw, bh, 8, overlay);
+        if (style == .primary or style == .success) edge = rgb.alpha(rgb.hex(0xFFFFFF), if (pressed) 0.30 else 0.50);
+    }
     app.strokeRound(cr, x + 0.5, y + 0.5, bw - 1, bh - 1, 8, edge, 1);
-    app.text(cr, x + 16, y + (bh - fs.h) / 2, font, label, fg);
+    app.text(cr, x + 16, y + (bh - fs.h) / 2 + (if (pressed) @as(f64, 1) else 0), font, label, fg);
     if (enabled and id != 0) app.register(x, y, bw, bh, id);
     return bw;
 }
@@ -599,9 +611,17 @@ pub fn drawDialog(app: anytype, cr: ?*cairo.cairo_t, fw: f64, fh: f64) void {
                     for (el.opts) |ob| {
                         const fs2 = app.textSize(cr, F_BOLD13, ob);
                         const hot = app.inRect(bx, y, bw, BUTTON_H);
+                        const pressed = hot and app.mouse_down;
                         app.fillRound(cr, bx, y, bw, BUTTON_H, 8, pal().ac);
-                        app.strokeRound(cr, bx + 0.5, y + 0.5, bw - 1, BUTTON_H - 1, 8, if (hot) rgb.alpha(pal().tx, 0.28) else pal().edge, 1);
-                        app.text(cr, bx + (bw - fs2.w) / 2, y + (BUTTON_H - fs2.h) / 2, F_BOLD13, ob, pal().on_ac);
+                        if (hot) app.fillRound(cr, bx, y, bw, BUTTON_H, 8, if (pressed) rgb.alpha(rgb.hex(0x000000), 0.15) else rgb.alpha(rgb.hex(0xFFFFFF), 0.18));
+                        const ring: Col = if (pressed)
+                            rgb.alpha(pal().on_ac, 0.45)
+                        else if (hot)
+                            rgb.alpha(rgb.hex(0xFFFFFF), 0.55)
+                        else
+                            pal().edge;
+                        app.strokeRound(cr, bx + 0.5, y + 0.5, bw - 1, BUTTON_H - 1, 8, ring, 1);
+                        app.text(cr, bx + (bw - fs2.w) / 2, y + (BUTTON_H - fs2.h) / 2 + (if (pressed) @as(f64, 1) else 0), F_BOLD13, ob, pal().on_ac);
                         if (app.dlg_ob_count < app.dlg_ob_labels.len) {
                             app.dlg_ob_labels[app.dlg_ob_count] = ob;
                             regBody(app, chrome, bx, y, bw, BUTTON_H, ID_DLG_OB0 + @as(u32, @intCast(app.dlg_ob_count)));
@@ -614,9 +634,11 @@ pub fn drawDialog(app: anytype, cr: ?*cairo.cairo_t, fw: f64, fh: f64) void {
                         const fs2 = app.textSize(cr, F_REG, ob);
                         const bw = fs2.w + 28;
                         const hot = app.inRect(bx, y, bw, BUTTON_H);
+                        const pressed = hot and app.mouse_down;
                         app.fillRound(cr, bx, y, bw, BUTTON_H, 8, pal().btn);
+                        if (hot) app.fillRound(cr, bx, y, bw, BUTTON_H, 8, if (pressed) rgb.alpha(rgb.hex(0x000000), 0.12) else rgb.alpha(pal().tx, 0.07));
                         app.strokeRound(cr, bx + 0.5, y + 0.5, bw - 1, BUTTON_H - 1, 8, if (hot) pal().ok else pal().edge, 1);
-                        app.text(cr, bx + 14, y + (BUTTON_H - fs2.h) / 2, F_REG, ob, pal().tx);
+                        app.text(cr, bx + 14, y + (BUTTON_H - fs2.h) / 2 + (if (pressed) @as(f64, 1) else 0), F_REG, ob, pal().tx);
                         if (app.dlg_ob_count < app.dlg_ob_labels.len) {
                             app.dlg_ob_labels[app.dlg_ob_count] = ob;
                             regBody(app, chrome, bx, y, bw, BUTTON_H, ID_DLG_OB0 + @as(u32, @intCast(app.dlg_ob_count)));

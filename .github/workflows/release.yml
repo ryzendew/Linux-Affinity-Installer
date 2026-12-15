@@ -45,6 +45,17 @@ jobs:
       - name: Install build and packaging dependencies
         run: |
           set -euo pipefail
+          # The hosted Ubuntu 24.04 runner image can leave a stale Microsoft
+          # apt source behind; packages.microsoft.com now returns 403 and
+          # makes `apt-get update` fail before we can install our deps.
+          sudo sed -i '/packages\.microsoft\.com/d' /etc/apt/sources.list 2>/dev/null || true
+          for f in /etc/apt/sources.list.d/*; do
+            [ -f "$f" ] || continue
+            if grep -q 'packages\.microsoft\.com' "$f"; then
+              echo "Removing stale Microsoft apt source: $f"
+              sudo rm -f "$f"
+            fi
+          done
           sudo apt-get update
           sudo apt-get install -y \
             build-essential pkg-config \

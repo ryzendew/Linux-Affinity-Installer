@@ -612,6 +612,8 @@ pub const Window = struct {
         self.suppress_click = false;
         self.last_click_valid = false;
         self.input.mouse_down = false;
+        self.input.mouse_x = -1;
+        self.input.mouse_y = -1;
     }
 
     const resize_margin: f64 = 8.0;

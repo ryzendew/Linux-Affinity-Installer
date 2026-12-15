@@ -107,10 +107,34 @@ pub fn guiSession(alloc: std.mem.Allocator, io: std.Io, environ: std.process.Env
 
     var dirty = true;
     var last_tick = std.Io.Timestamp.now(io, .awake);
+    var last_mouse_x = win.input.mouse_x;
+    var last_mouse_y = win.input.mouse_y;
+    // Python schedules the donation popup 700 ms after the window is built.
+    // Wait for any startup modal (e.g. the Omarchy warning) to close first so
+    // we never replace it.
+    const donate_delay_ns: i64 = 700 * std.time.ns_per_ms;
+    const donate_start_ns: i64 = @intCast(std.Io.Timestamp.now(io, .awake).nanoseconds);
+    var donation_attempted = false;
     while (!win.input.closed and !app.quit) {
+        if (!donation_attempted) {
+            const now_ns: i64 = @intCast(std.Io.Timestamp.now(io, .awake).nanoseconds);
+            if (now_ns - donate_start_ns >= donate_delay_ns and app.dlg_form == null and !app.prompt_active) {
+                app.openForm("Donate");
+                donation_attempted = true;
+                dirty = true;
+            }
+        }
         // event-driven: block until X has something (or a tick while animating)
         if (!dirty and !win.input.mouse_down) {
-            const timeout: i32 = if (app.caretBlinkActive()) 16 else if (app.needsTicks()) 60 else -1;
+            var timeout: i32 = if (app.caretBlinkActive()) 16 else if (app.needsTicks()) 60 else -1;
+            if (!donation_attempted) {
+                const now_ns: i64 = @intCast(std.Io.Timestamp.now(io, .awake).nanoseconds);
+                const remaining_ns = donate_delay_ns - (now_ns - donate_start_ns);
+                if (remaining_ns > 0) {
+                    const remaining_ms: i32 = @intCast(@max(@as(i64, 1), @divTrunc(remaining_ns + std.time.ns_per_ms - 1, std.time.ns_per_ms)));
+                    if (timeout < 0 or remaining_ms < timeout) timeout = remaining_ms;
+                }
+            }
             var fds = [_]std.posix.pollfd{.{ .fd = win.fd(), .events = std.posix.POLL.IN, .revents = 0 }};
             _ = std.posix.poll(&fds, timeout) catch 0;
             if (app.needsTicks()) {
@@ -124,6 +148,11 @@ pub fn guiSession(alloc: std.mem.Allocator, io: std.Io, environ: std.process.Env
             }
         }
         win.pump();
+        const mouse_moved = win.input.mouse_x != last_mouse_x or win.input.mouse_y != last_mouse_y;
+        if (mouse_moved) {
+            last_mouse_x = win.input.mouse_x;
+            last_mouse_y = win.input.mouse_y;
+        }
         if (win.input.key_quit) {
             // Super+Q (global grab) or Ctrl+Q — close the app cleanly; ask
             // first if an operation is still running.
@@ -154,7 +183,7 @@ pub fn guiSession(alloc: std.mem.Allocator, io: std.Io, environ: std.process.Env
                 app.quit = true;
             },
         }
-        if (changed or omarchy_shown) dirty = true;
+        if (changed or omarchy_shown or mouse_moved) dirty = true;
         // continuous drag while a button is held
         if (win.input.mouse_down) dirty = true;
 
