@@ -682,7 +682,7 @@ fn amdOpenClPackages(alloc: std.mem.Allocator, d: *const distro_mod.Distro) !?[]
     }
     if (std.mem.eql(u8, d.id, "arch") or std.mem.eql(u8, d.id, "artix") or std.mem.eql(u8, d.id, "cachyos") or
         std.mem.eql(u8, d.id, "endeavouros") or std.mem.eql(u8, d.id, "xerolinux") or
-        std.mem.eql(u8, d.id, "manjaro") or std.mem.eql(u8, d.id, "garuda"))
+        std.mem.eql(u8, d.id, "omarchy") or std.mem.eql(u8, d.id, "manjaro") or std.mem.eql(u8, d.id, "garuda"))
     {
         try out.appendSlice(alloc, &.{ "opencl-mesa", "ocl-icd", "rocm-opencl-runtime", "rocm-hip", "wine-opencl" });
         return try out.toOwnedSlice(alloc);

@@ -52,9 +52,13 @@ pub fn cmdDoctor(alloc: std.mem.Allocator, io: std.Io, environ: std.process.Envi
     var w: std.ArrayList(u8) = .empty;
     defer w.deinit(alloc);
 
-    const d = distro_mod.detect(alloc, io) catch distro_mod.Distro{};
+    const home = homeOf(alloc, environ);
+    const entries = environ.block.view().slice;
+    var d = distro_mod.detect(alloc, io) catch distro_mod.Distro{};
+    if (!d.omarchy) d.omarchy = distro_mod.detectOmarchy(io, home, entries);
     w.appendSlice(alloc, "== distro ==\n") catch {};
-    w.print(alloc, "pretty_name : {s}\nid          : {s}\nversion_id  : {s}\nfamily      : {s}\nkernel      : {s}\n", .{ d.pretty_name, d.id, d.version_id, @tagName(d.family()), d.kernel }) catch {};
+    w.print(alloc, "pretty_name : {s}\nid          : {s}\nversion_id  : {s}\nfamily      : {s}\nkernel      : {s}\nomarchy     : {}\n", .{ d.pretty_name, d.id, d.version_id, @tagName(d.family()), d.kernel, d.omarchy }) catch {};
+    if (d.omarchy) w.appendSlice(alloc, "warning     : Omarchy is not supported; expect bugs and unsupported behavior\n") catch {};
 
     const gpus = gpu_mod.scan(alloc, io) catch &.{};
     w.appendSlice(alloc, "== gpu ==\n") catch {};
@@ -72,7 +76,6 @@ pub fn cmdDoctor(alloc: std.mem.Allocator, io: std.Io, environ: std.process.Envi
         w.print(alloc, "icd: {s}\n", .{icd}) catch {};
     }
 
-    const home = homeOf(alloc, environ);
     const pfx = paths_mod.installDirIo(alloc, io, environ.block.view().slice, home) catch try std.fmt.allocPrint(alloc, "{s}/.AffinityLinux", .{home});
     w.appendSlice(alloc, "== prefix ==\n") catch {};
     w.print(alloc, "path : {s}\n", .{pfx}) catch {};
@@ -88,7 +91,6 @@ pub fn cmdDoctor(alloc: std.mem.Allocator, io: std.Io, environ: std.process.Envi
     } else |_| {}
     w.print(alloc, "exists: {} | drive_c: {}\n", .{ exists, is_pfx }) catch {};
 
-    const entries = environ.block.view().slice;
     const comps = health.detect(alloc, io, home, entries, pfx);
     w.appendSlice(alloc, "== components ==\n") catch {};
     w.print(alloc, "webview2      : {s}\n", .{if (comps.webview2) "installed" else "not installed"}) catch {};

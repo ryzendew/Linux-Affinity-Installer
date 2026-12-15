@@ -202,6 +202,22 @@ pub fn submitFirstRun(app: anytype) void {
         app.doctor() catch {};
     }
 
+pub fn maybeShowOmarchyWarning(app: anytype) bool {
+        if (app.omarchy_warning_shown) return false;
+        if (!app.info.distro.omarchy) return false;
+        if (app.dlg_form != null) return false;
+        app.omarchy_warning_shown = true;
+        app.openDialog("Omarchy is not supported", &forms.omarchy_warning_form);
+        app.logLine("Warning: Omarchy detected — this distribution is not supported. Expect bugs and unsupported behavior.");
+        app.status = app.copyStatus("Omarchy is not supported");
+        return true;
+    }
+
+pub fn openOmarchyWarning(app: anytype) void {
+        app.omarchy_warning_shown = true;
+        app.openDialog("Omarchy is not supported", &forms.omarchy_warning_form);
+    }
+
 pub fn openForm(app: anytype, action: []const u8) void {
         if (std.mem.eql(u8, action, "Donate")) {
             app.openDialog("Support This Project", &donate_form);

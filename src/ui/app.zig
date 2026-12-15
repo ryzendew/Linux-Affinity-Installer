@@ -152,6 +152,7 @@ pub const App = struct {
     extents: [9]f64 = @splat(0),
     sel_install: usize = 0,
     seg_graphics: usize = 0, // Vulkan / OpenGL / GDI
+    omarchy_warning_shown: bool = false,
     toggles: [8]bool = .{ true, false, true, false, false, false, false, false },
     protection: bool = false,
     log: std.ArrayList(u8) = .empty,
@@ -987,6 +988,14 @@ pub const App = struct {
 
     pub fn openDialog(self: *App, title: []const u8, form: *const Form) void {
         return flows.openDialog(self, title, form);
+    }
+
+    pub fn maybeShowOmarchyWarning(self: *App) bool {
+        return flows.maybeShowOmarchyWarning(self);
+    }
+
+    pub fn openOmarchyWarning(self: *App) void {
+        return flows.openOmarchyWarning(self);
     }
 
     pub fn findForm(self: *App, action: []const u8) ?*const Form {

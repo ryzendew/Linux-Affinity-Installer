@@ -415,6 +415,9 @@ pub fn doctor(app: anytype) !void {
         const a = app.arena.allocator();
         var s = Scan{};
         s.distro = distro_mod.detect(a, io) catch .{};
+        if (!s.distro.omarchy) {
+            s.distro.omarchy = distro_mod.detectOmarchy(io, app.home orelse "", app.environ.block.view().slice);
+        }
         s.gpus = gpu_mod.scan(a, io) catch &.{};
         s.opencl = gpu_mod.openclVendors(a, io) catch &.{};
         app.summarizeGpus(s.gpus, s.opencl);
@@ -487,9 +490,10 @@ pub fn doctor(app: anytype) !void {
         s.system_deps = health.detectSystemDeps(a, io, app.home orelse "", environ_entries);
         app.info = s;
         app.loadPrefixes(a);
-        applog.info("system: distro={s} id={s} kernel={s} session={s} arch={s} gpus={d} opencl={d} prefix={s} exists={} is_prefix={} affinity={} wine={s} apps={d}", .{
+        applog.info("system: distro={s} id={s} omarchy={} kernel={s} session={s} arch={s} gpus={d} opencl={d} prefix={s} exists={} is_prefix={} affinity={} wine={s} apps={d}", .{
             s.distro.pretty_name,
             s.distro.id,
+            s.distro.omarchy,
             s.kernel,
             if (s.session.len > 0) s.session else "unknown",
             s.arch,
@@ -502,6 +506,7 @@ pub fn doctor(app: anytype) !void {
             if (s.wine_version.len > 0) s.wine_version else "none",
             s.installed_apps.len,
         });
+        if (s.distro.omarchy) applog.warn("distribution: Omarchy detected — not supported; expect bugs", .{});
         const comp = &s.components;
         const deps = &s.system_deps;
         applog.info("components: webview2={} dotnet48={} corefonts={} tahoma={} vcrun2022={} msxml3={} msxml6={} winmetadata={} winrt_facades={} handler={} vkd3d={} ({s}) dxvk={} renderer={s} configured={} backend_pref={s} opencl_enabled={} plugin_loader={} winefix={} app_menu={} sign_in_links={}", .{

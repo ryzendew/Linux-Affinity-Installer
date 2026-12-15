@@ -103,6 +103,7 @@ pub fn guiSession(alloc: std.mem.Allocator, io: std.Io, environ: std.process.Env
         } else |_| {}
     }
     try app.doctor();
+    _ = app.maybeShowOmarchyWarning();
 
     var dirty = true;
     var last_tick = std.Io.Timestamp.now(io, .awake);
@@ -134,6 +135,7 @@ pub fn guiSession(alloc: std.mem.Allocator, io: std.Io, environ: std.process.Env
             }
         }
         const changed = app.processInput(&win.input);
+        const omarchy_shown = app.maybeShowOmarchyWarning();
         win.consumeKeys();
         switch (app.window_cmd) {
             .none => {},
@@ -150,7 +152,7 @@ pub fn guiSession(alloc: std.mem.Allocator, io: std.Io, environ: std.process.Env
                 app.quit = true;
             },
         }
-        if (changed) dirty = true;
+        if (changed or omarchy_shown) dirty = true;
         // continuous drag while a button is held
         if (win.input.mouse_down) dirty = true;
 
@@ -225,6 +227,7 @@ pub fn runShot(io: std.Io, win: anytype, app: *app_mod.App, page: ?[]const u8, r
         if (std.mem.eql(u8, pg, "switch")) app.openForm("Switch Wine Version");
         if (std.mem.eql(u8, pg, "renderer")) app.openForm("Set Windows 11 + Renderer");
         if (std.mem.eql(u8, pg, "uninstalled")) app.openUninstallCompleteDialog();
+        if (std.mem.eql(u8, pg, "omarchy")) app.openOmarchyWarning();
     }
     // optionally start a real engine task and tick the UI into mid-run state
     if (run_action) |act| {

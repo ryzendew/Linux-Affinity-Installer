@@ -13,11 +13,15 @@ pub const Distro = struct {
     debian_codename: []const u8 = "",
     ubuntu_codename: []const u8 = "",
     kernel: []const u8 = "",
+    /// Omarchy is Arch plus its own installer/defaults; treat it as an
+    /// Arch-family system, but flag it for the unsupported-distro warning.
+    omarchy: bool = false,
 
     pub fn family(self: *const Distro) Family {
         // Same families the installer dispatches on in _distro_install_commands().
         const id = self.id;
         const like = self.id_like;
+        if (self.omarchy or contains(id, "omarchy") or contains(like, "omarchy")) return .pacman;
         if (contains(id, "fedora") or contains(like, "fedora")) return .rpm;
         if (contains(id, "opensuse") or contains(like, "suse")) return .zypper;
         if (contains(id, "arch") or contains(like, "arch")) return .pacman;
@@ -31,6 +35,23 @@ pub const Family = enum { apt, dnf_rpm, rpm, zypper, pacman, unknown };
 
 fn contains(hay: []const u8, needle: []const u8) bool {
     return std.mem.indexOf(u8, hay, needle) != null;
+}
+
+fn containsIgnoreCase(hay: []const u8, needle: []const u8) bool {
+    if (needle.len == 0) return true;
+    if (hay.len < needle.len) return false;
+    var i: usize = 0;
+    while (i + needle.len <= hay.len) : (i += 1) {
+        var same = true;
+        for (needle, 0..) |ch, j| {
+            if (std.ascii.toLower(hay[i + j]) != std.ascii.toLower(ch)) {
+                same = false;
+                break;
+            }
+        }
+        if (same) return true;
+    }
+    return false;
 }
 
 /// Parse /etc/os-release (also ACCEPTS /etc/os-release-style text for tests).
@@ -51,6 +72,7 @@ pub fn parse(alloc: std.mem.Allocator, io: std.Io, text: []const u8) !Distro {
         if (std.mem.eql(u8, key, "UBUNTU_CODENAME")) d.ubuntu_codename = val;
     }
     if (d.version_codename.len == 0 and d.ubuntu_codename.len > 0) d.version_codename = d.ubuntu_codename;
+    d.omarchy = containsIgnoreCase(text, "omarchy");
 
     // `detect_distro` normalisation: lowercase id; "pika" → "pikaos"; other
     // Ubuntu respins that name an Ubuntu release (UBUNTU_CODENAME) or
@@ -89,6 +111,59 @@ fn tokenIn(hay: []const u8, needle: []const u8) bool {
 pub fn detect(alloc: std.mem.Allocator, io: std.Io) !Distro {
     const text = try std.Io.Dir.cwd().readFileAlloc(io, "/etc/os-release", alloc, .limited(64 * 1024));
     return parse(alloc, io, text);
+}
+
+fn pathPresent(io: std.Io, path: []const u8) bool {
+    _ = std.Io.Dir.cwd().statFile(io, path, .{}) catch return false;
+    return true;
+}
+
+/// Look for Omarchy even though its os-release usually still says Arch Linux:
+/// it installs its own tree under the home directory and provides omarchy-*
+/// commands and environment markers. Also checks /etc/os-release text in case
+/// an Omarchy image names itself explicitly.
+pub fn detectOmarchy(io: std.Io, home: []const u8, environ: []const [*:0]const u8) bool {
+    for (environ) |entry| {
+        const s = std.mem.span(entry);
+        if (std.mem.startsWith(u8, s, "OMARCHY_PATH=") or std.mem.startsWith(u8, s, "OMARCHY_INSTALL=")) {
+            const eq = std.mem.indexOfScalar(u8, s, '=') orelse continue;
+            if (std.mem.trim(u8, s[eq + 1 ..], " \t\r\n").len > 0) return true;
+        }
+    }
+    const fixed = [_][]const u8{
+        "/etc/omarchy-release",
+        "/etc/omarchy",
+        "/usr/share/omarchy",
+        "/usr/local/share/omarchy",
+        "/opt/omarchy",
+        "/var/lib/omarchy",
+        "/usr/bin/omarchy",
+        "/usr/local/bin/omarchy",
+        "/usr/bin/omarchy-menu",
+        "/usr/local/bin/omarchy-menu",
+        "/usr/bin/omarchy-update",
+        "/usr/local/bin/omarchy-update",
+    };
+    for (fixed) |p| if (pathPresent(io, p)) return true;
+    if (home.len > 0) {
+        const home_markers = [_][]const u8{
+            "/.local/share/omarchy",
+            "/.config/omarchy",
+            "/.omarchy",
+            "/.local/bin/omarchy",
+            "/.local/bin/omarchy-menu",
+        };
+        for (home_markers) |tail| {
+            var buf: [std.fs.max_path_bytes]u8 = undefined;
+            const p = std.fmt.bufPrint(&buf, "{s}{s}", .{ std.mem.trimEnd(u8, home, "/"), tail }) catch continue;
+            if (pathPresent(io, p)) return true;
+        }
+    }
+    if (std.Io.Dir.cwd().readFileAlloc(io, "/etc/os-release", std.heap.page_allocator, .limited(64 * 1024))) |text| {
+        defer std.heap.page_allocator.free(text);
+        if (containsIgnoreCase(text, "omarchy")) return true;
+    } else |_| {}
+    return false;
 }
 
 pub fn kernelRelease(alloc: std.mem.Allocator, io: std.Io) []const u8 {
@@ -136,4 +211,21 @@ test "detect_distro normalisation: pika and ubuntu respins" {
     const mint = try parse(a, threaded.io(),
         "ID=linuxmint\nID_LIKE=ubuntu\nUBUNTU_CODENAME=noble\nVERSION_ID=22\n");
     try std.testing.expectEqualStrings("linuxmint", mint.id);
+}
+
+test "omarchy is handled as Arch family and flagged" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    const d = try parse(a, io,
+        "PRETTY_NAME=\"Omarchy\"\nID=omarchy\nID_LIKE=arch\n");
+    try std.testing.expect(d.omarchy);
+    try std.testing.expectEqual(Family.pacman, d.family());
+
+    const root = "/tmp/aol-omarchy-test";
+    std.Io.Dir.cwd().deleteTree(io, root) catch {};
+    try std.Io.Dir.cwd().createDirPath(io, root ++ "/.local/share/omarchy");
+    try std.testing.expect(detectOmarchy(io, root, &.{}));
+    std.Io.Dir.cwd().deleteTree(io, root) catch {};
 }

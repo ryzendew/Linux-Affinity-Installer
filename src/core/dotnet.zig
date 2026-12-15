@@ -78,7 +78,7 @@ fn packageSdkInstalled(t: *Task, rc: *const RunCtx) bool {
     var argv: ?[]const []const u8 = null;
     if (std.mem.eql(u8, id, "fedora") or std.mem.eql(u8, id, "nobara")) {
         argv = &.{ "dnf", "list", "installed", "dotnet-sdk*" };
-    } else if (std.mem.eql(u8, id, "arch") or std.mem.eql(u8, id, "cachyos") or std.mem.eql(u8, id, "endeavouros") or std.mem.eql(u8, id, "xerolinux")) {
+    } else if (std.mem.eql(u8, id, "arch") or std.mem.eql(u8, id, "cachyos") or std.mem.eql(u8, id, "endeavouros") or std.mem.eql(u8, id, "xerolinux") or std.mem.eql(u8, id, "omarchy")) {
         argv = &.{ "pacman", "-Q" };
     } else if (std.mem.eql(u8, id, "pikaos") or std.mem.eql(u8, id, "pop") or std.mem.eql(u8, id, "debian") or std.mem.eql(u8, id, "ubuntu") or std.mem.eql(u8, id, "linuxmint") or std.mem.eql(u8, id, "zorin")) {
         argv = &.{ "dpkg", "-l", "dotnet-sdk*" };
@@ -127,7 +127,7 @@ pub fn ensureDotnetSdk(t: *Task, rc: *const RunCtx) ?[]const u8 {
     {
         argv.appendSlice(t.alloc, &.{ "sudo", "apt", "install", "-y", "dotnet-sdk-10.0" }) catch return null;
     } else if (std.mem.eql(u8, id, "arch") or std.mem.eql(u8, id, "cachyos") or
-        std.mem.eql(u8, id, "endeavouros") or std.mem.eql(u8, id, "xerolinux") or
+        std.mem.eql(u8, id, "endeavouros") or std.mem.eql(u8, id, "xerolinux") or std.mem.eql(u8, id, "omarchy") or
         std.mem.eql(u8, id, "manjaro") or std.mem.eql(u8, id, "artix") or std.mem.eql(u8, id, "garuda"))
     {
         argv.appendSlice(t.alloc, &.{ "sudo", "pacman", "-S", "--needed", "--noconfirm", "dotnet-sdk-10.0" }) catch return null;
@@ -160,7 +160,7 @@ pub fn ensureDotnetSdk(t: *Task, rc: *const RunCtx) ?[]const u8 {
 
 fn logManualInstructions(t: *Task, id: []const u8) void {
     if (std.mem.eql(u8, id, "arch") or std.mem.eql(u8, id, "cachyos") or
-        std.mem.eql(u8, id, "endeavouros") or std.mem.eql(u8, id, "xerolinux") or
+        std.mem.eql(u8, id, "endeavouros") or std.mem.eql(u8, id, "xerolinux") or std.mem.eql(u8, id, "omarchy") or
         std.mem.eql(u8, id, "manjaro") or std.mem.eql(u8, id, "artix") or std.mem.eql(u8, id, "garuda"))
     {
         t.logLine("   install it manually:  sudo pacman -S dotnet-sdk-10.0");

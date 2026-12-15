@@ -136,7 +136,7 @@ fn openclPackages(family: ?[]const u8) OpenclPackage {
 fn openclFamily(d: *const @import("distro.zig").Distro) ?[]const u8 {
     const id = d.id;
     if (std.mem.eql(u8, id, "arch") or std.mem.eql(u8, id, "artix") or std.mem.eql(u8, id, "cachyos") or
-        std.mem.eql(u8, id, "endeavouros") or std.mem.eql(u8, id, "xerolinux") or
+        std.mem.eql(u8, id, "endeavouros") or std.mem.eql(u8, id, "xerolinux") or std.mem.eql(u8, id, "omarchy") or
         std.mem.eql(u8, id, "manjaro") or std.mem.eql(u8, id, "garuda")) return "arch";
     if (std.mem.eql(u8, id, "fedora") or std.mem.eql(u8, id, "nobara") or std.mem.indexOf(u8, id, "fedora") != null) return "fedora";
     if (std.mem.indexOf(u8, id, "opensuse") != null or std.mem.indexOf(u8, id, "suse") != null) return "suse";

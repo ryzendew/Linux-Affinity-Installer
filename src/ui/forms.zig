@@ -37,6 +37,18 @@ pub fn E(kind: ElemKind, text: []const u8, opts: []const []const u8) Elem {
     return .{ .kind = kind, .text = text, .opts = opts };
 }
 
+pub const omarchy_warning_form = Form{
+    .action = "Omarchy Warning",
+    .confirm_label = "I understand",
+    .single_action = true,
+    .elems = &[_]Elem{
+        E(.p, "Omarchy was detected on this system.\n\n" ++
+            "Omarchy is an AI-assisted, heavily scripted Arch-based setup. It changes many Arch defaults, and its installer and configuration are not something this project has tested or can verify. Please expect bugs, broken features, and behavior that does not match a standard Arch installation.\n\n" ++
+            "Omarchy is not supported in any way. If something goes wrong here, please reproduce it on a normal Arch-based system or another supported distribution before asking for help.\n\n" ++
+            "You can continue at your own risk.", &.{}),
+    },
+};
+
 pub const FORMS = [_]Form{
     .{ .action = "Install", .elems = &[_]Elem{
         E(.radio, "", &.{ "Download from Affinity Studio (automatic)", "Provide my own installer file (.exe)", "Use a kept installer" }),
@@ -187,6 +199,7 @@ pub const FORMS = [_]Form{
     .{ .action = "Exit", .elems = &[_]Elem{
         E(.p, "Close the app?", &.{}),
     } },
+    omarchy_warning_form,
 };
 
 // One-Click Install is a guided sequence of small popups (one question per
