@@ -636,6 +636,14 @@ pub fn openDialog(app: anytype, title: []const u8, form: *const Form) void {
                 }
             } else |_| {}
         }
+        // Start with the first text/file field focused so typing and
+        // Ctrl+V paste work immediately (notably Paste Link).
+        for (form.elems, 0..) |el, ei| {
+            if (el.kind == .text or el.kind == .file) {
+                app.dlg_focus_text = @intCast(ei);
+                break;
+            }
+        }
     }
 
 pub fn findForm(app: anytype, action: []const u8) ?*const Form {

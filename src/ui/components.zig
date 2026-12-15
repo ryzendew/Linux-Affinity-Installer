@@ -80,7 +80,7 @@ pub fn cardD(app: anytype, cr: ?*cairo.cairo_t, x: f64, y: f64, w: f64, cc: ColC
         const gap: f64 = 10;
         const hdr_h: f64 = 40; // 12 above + label + 12 below — never touching the card
         var h: f64 = 0;
-        for (cc.rows) |r| h += dialogs.rowH(app, cr, r.desc) + gap;
+        for (cc.rows) |r| h += rowHeight(app, cr, w, r) + gap;
         h += if (cc.header.len > 0) hdr_h else 0;
         h -= gap;
 
@@ -90,7 +90,7 @@ pub fn cardD(app: anytype, cr: ?*cairo.cairo_t, x: f64, y: f64, w: f64, cc: ColC
             ry += hdr_h;
         }
         for (cc.rows) |r| {
-            const rh = dialogs.rowH(app, cr, r.desc);
+            const rh = rowHeight(app, cr, w, r);
             app.fillRound(cr, x, ry, w, rh, 14, pal().card);
             app.strokeRound(cr, x + 0.5, ry + 0.5, w - 1, rh - 1, 14, if (cc.danger) rgb.alpha(pal().bad, 0.4) else pal().edge, 1);
             drawRow(app, cr, x, w, ry, r, 0);
@@ -187,7 +187,7 @@ pub fn shStrip(app: anytype, cr: ?*cairo.cairo_t, x: f64, y: f64, w: f64, action
 pub fn card(app: anytype, cr: ?*cairo.cairo_t, x: f64, y: f64, w: f64, header: []const u8, rows: []const RowSpec) f64 {
         const gap: f64 = 10; // between option cards
         var h: f64 = 0;
-        for (rows) |r| h += dialogs.rowH(app, cr, r.desc) + gap;
+        for (rows) |r| h += rowHeight(app, cr, w, r) + gap;
         h += if (header.len > 0) @as(f64, 40) else @as(f64, 0);
         h -= gap;
 
@@ -199,7 +199,7 @@ pub fn card(app: anytype, cr: ?*cairo.cairo_t, x: f64, y: f64, w: f64, header: [
         }
         // each option is its own card
         for (rows) |r| {
-            const rh = dialogs.rowH(app, cr, r.desc);
+            const rh = rowHeight(app, cr, w, r);
             app.fillRound(cr, x, ry, w, rh, 14, pal().card);
             app.strokeRound(cr, x + 0.5, ry + 0.5, w - 1, rh - 1, 14, pal().edge, 1);
             drawRow(app, cr, x, w, ry, r, 0);
@@ -208,55 +208,150 @@ pub fn card(app: anytype, cr: ?*cairo.cairo_t, x: f64, y: f64, w: f64, header: [
         return y + h + 12;
     }
 
+fn actionKind(label: []const u8) BtnKind {
+        if (std.mem.eql(u8, label, "Open Affinity")) return .primary;
+        if (std.mem.startsWith(u8, label, "Delete") or std.mem.eql(u8, label, "Uninstall")) return .danger;
+        return .plain;
+}
+
+fn actionWidth(app: anytype, cr: ?*cairo.cairo_t, label: []const u8) f64 {
+        const kind = actionKind(label);
+        return app.textSize(cr, if (kind == .primary) F_BOLD13 else F_REG, label).w + 28;
+}
+
+const RowLayout = struct {
+    h: f64,
+    stack: bool,
+    controls_w: f64,
+    controls_h: f64,
+    text_w: f64,
+};
+
+fn rowLayout(app: anytype, cr: ?*cairo.cairo_t, w: f64, r: RowSpec) RowLayout {
+        const pad: f64 = 20;
+        const right_pad: f64 = 16;
+        const gap: f64 = 12;
+        var cw: f64 = 0;
+        var n: usize = 0;
+        if (r.badge.len > 0) {
+            cw += app.textSize(cr, F_REG, r.badge).w;
+            n += 1;
+        }
+        if (r.toggle != null) {
+            cw += 38;
+            n += 1;
+        }
+        if (r.seg != null) {
+            const segs = [_][]const u8{ "Vulkan", "OpenGL", "GDI" };
+            cw += segWidth(app, cr, &segs);
+            n += 1;
+        }
+        if (r.select) |opts| {
+            cw += selectWidth(app, cr, opts[theme.themeIndex()]) + 32;
+            n += 1;
+        }
+        for (r.actions) |a| {
+            cw += actionWidth(app, cr, a);
+            n += 1;
+        }
+        if (n > 1) cw += @as(f64, @floatFromInt(n - 1)) * 8.0;
+
+        const title_w = app.textSize(cr, F_BOLD13, r.title).w;
+        const desc_w = if (r.desc.len > 0) app.textSize(cr, F_REG12, r.desc).w else 0;
+        const max_text = @max(title_w, desc_w);
+        const side_text = w - pad - right_pad - (if (cw > 0) cw + gap else 0);
+        const stack = cw > 0 and side_text < max_text;
+        const th = app.textSize(cr, F_BOLD13, "Ag").h;
+        const dh = if (r.desc.len > 0) app.textSize(cr, F_REG12, "Ag").h else 0;
+        const text_h = th + (if (r.desc.len > 0) 5 + dh else 0);
+        const controls_h: f64 = if (r.seg != null or r.select != null) 32 else 30;
+        if (stack) {
+            return .{
+                .h = 12 + text_h + 10 + controls_h + 12,
+                .stack = true,
+                .controls_w = cw,
+                .controls_h = controls_h,
+                .text_w = @max(24, w - pad - right_pad),
+            };
+        }
+        return .{
+            .h = 12 + text_h + 12,
+            .stack = false,
+            .controls_w = cw,
+            .controls_h = controls_h,
+            .text_w = @max(24, side_text),
+        };
+}
+
+pub fn rowHeight(app: anytype, cr: ?*cairo.cairo_t, w: f64, r: RowSpec) f64 {
+        return rowLayout(app, cr, w, r).h;
+}
+
 pub fn drawRow(app: anytype, cr: ?*cairo.cairo_t, x: f64, w: f64, y: f64, r: RowSpec, ri: usize) void {
         _ = ri;
         const pad: f64 = 20; // text block inset — nothing flush to the edge
+        const layout = rowLayout(app, cr, w, r);
         const fs_t = app.textSize(cr, F_BOLD13, r.title);
         const fs_d = app.textSize(cr, F_REG12, if (r.desc.len > 0) r.desc else "Ag");
-        // the whole text block is vertically centered in the row
         const block = if (r.desc.len > 0) fs_t.h + 5 + fs_d.h else fs_t.h;
-        const top = y + @max(10, (dialogs.rowH(app, cr, r.desc) - block) / 2);
-        app.text(cr, x + pad, top, F_BOLD13, r.title, pal().tx);
+        const text_x = x + pad;
+        const top = if (layout.stack)
+            y + 12
+        else
+            y + @max(10, (layout.h - block) / 2);
+        app.textElided(cr, text_x, top, F_BOLD13, r.title, pal().tx, layout.text_w + 1.5);
         if (r.desc.len > 0) {
-            app.text(cr, x + pad, top + fs_t.h + 5, F_REG12, r.desc, pal().dim);
+            app.textElided(cr, text_x, top + fs_t.h + 5, F_REG12, r.desc, pal().dim, layout.text_w + 1.5);
         }
+
+        const center_y = if (layout.stack)
+            y + 12 + block + 10 + layout.controls_h / 2
+        else
+            y + layout.h / 2;
         var bx = x + w - 16;
-        // right-to-left: controls first drawn last so they end up rightmost
+        // right-to-left: controls are laid out from the right edge, with the
+        // group centered vertically (or on its own line when stacked).
         if (r.toggle) |on| {
-            app.toggle(cr, bx - 38, y + (dialogs.rowH(app, cr, r.desc) - 22) / 2, on, ID_CHECK0 + @as(u32, @intCast(r.toggle_slot)));
-            bx -= 38 + 12;
+            app.toggle(cr, bx - 38, center_y - 11, on, ID_CHECK0 + @as(u32, @intCast(r.toggle_slot)));
+            bx -= 38 + 8;
         }
         if (r.seg) |sel| {
             const segs = [_][]const u8{ "Vulkan", "OpenGL", "GDI" };
             const sw = segWidth(app, cr, &segs);
-            _ = app.seg(cr, bx - sw, y + (dialogs.rowH(app, cr, r.desc) - 32) / 2, &segs, sel, ID_SEG0);
-            bx -= sw + 12;
+            _ = app.seg(cr, bx - sw, center_y - 16, &segs, sel, ID_SEG0);
+            bx -= sw + 8;
         }
         if (r.select) |opts| {
             const sw = selectWidth(app, cr, opts[theme.themeIndex()]) + 32;
-            const sy = y + (dialogs.rowH(app, cr, r.desc) - 32) / 2;
+            const sy = center_y - 16;
             selectBox(app, cr, bx - sw, sy, sw, opts[theme.themeIndex()]);
             app.register(bx - sw, sy, sw, 32, ID_THEME_SEL);
             if (app.sel_menu_open) {
                 app.sel_menu_x = bx - sw;
                 app.sel_menu_y = sy + 32;
             }
-            bx -= sw + 12;
+            bx -= sw + 8;
         }
-        _ = ri;
         if (r.badge.len > 0) {
             const bfs = app.textSize(cr, F_REG, r.badge);
-            app.text(cr, bx - bfs.w, y + (dialogs.rowH(app, cr, r.desc) - bfs.h) / 2, F_REG, r.badge, pal().tx);
+            const bcol: Col = switch (r.badge_tone) {
+                .ok => pal().ok,
+                .warn => pal().ac,
+                .bad => pal().bad,
+                .neutral => pal().tx,
+            };
+            app.text(cr, bx - bfs.w, center_y - bfs.h / 2, F_REG, r.badge, bcol);
+            bx -= bfs.w + 8;
         }
         app.current_row = r.title;
         var idx = r.actions.len;
         while (idx > 0) {
             idx -= 1;
             const a = r.actions[idx];
-            const kind: BtnKind = if (std.mem.eql(u8, a, "Open Affinity")) .primary else if (std.mem.startsWith(u8, a, "Delete") or std.mem.eql(u8, a, "Uninstall")) .danger else .plain;
-            const bw = app.textSize(cr, if (kind == .primary) F_BOLD13 else F_REG, a).w + 28;
+            const kind = actionKind(a);
+            const bw = actionWidth(app, cr, a);
             bx -= bw;
-            _ = app.button(cr, bx, y + (dialogs.rowH(app, cr, r.desc) - 30) / 2, a, kind, ID_ACTION0 + @as(u32, @intCast(app.action_count)));
+            _ = app.button(cr, bx, center_y - 15, a, kind, ID_ACTION0 + @as(u32, @intCast(app.action_count)));
             bx -= 8;
         }
     }

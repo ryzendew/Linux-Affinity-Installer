@@ -21,6 +21,8 @@ const paths = @import("../platform/paths.zig");
 const proc_mod = @import("../platform/proc.zig");
 const manager_ctx = @import("../manager/ctx.zig");
 const manager_liveness = @import("../manager/liveness.zig");
+const launch_env = @import("launch_env.zig");
+pub const affinityLaunchBaseEnv = launch_env.affinityLaunchBaseEnv;
 
 const RunCtx = provision.RunCtx;
 const Task = task_mod.Task;
@@ -256,32 +258,15 @@ fn launchStep(t: *Task, ctx: ?*const anyopaque) anyerror!void {
     }
 
     quarantineCorruptProfile(t, rc);
-    const exe_dir_early = std.fs.path.dirname(exe) orelse "";
-    const synced_mscms = syncMscmsShim(t, rc, exe_dir_early, "Affinity");
-    if (synced_mscms > 0) t.logLine("   Enabled the local mscms compatibility shim for Affinity");
-    var env = try provision.baseEnv(t.alloc, rc);
-    defer env.deinit();
-    try setEnv(t.alloc, &env, "WINE", wine_bin);
-    try setEnv(t.alloc, &env, "WINELOADER", wine_bin);
-    try setEnv(t.alloc, &env, "WINEPREFIX", rc.prefix_path);
-    try setEnv(t.alloc, &env, "WINEDEBUG", "-all,fixme-all");
-    if (env.get("DISPLAY") == null) try setEnv(t.alloc, &env, "DISPLAY", ":0");
-    if (std.fs.path.dirname(wine_bin)) |bin_dir| {
-        const base_path = env.get("PATH") orelse "";
-        const joined = try std.fmt.allocPrint(t.alloc, "{s}:{s}", .{ bin_dir, base_path });
-        try setEnv(t.alloc, &env, "PATH", joined);
-        const ws = try std.fmt.allocPrint(t.alloc, "{s}/wineserver", .{bin_dir});
-        try setEnv(t.alloc, &env, "WINESERVER", ws);
-    }
-
-    // DLL overrides: d3d12 pair, plus the local mscms compatibility shim
-    // when it sits beside the exe.
     const exe_dir = std.fs.path.dirname(exe) orelse "";
-    const mscms = try std.fmt.allocPrint(t.alloc, "{s}/mscms.dll", .{exe_dir});
-    const has_mscms = if (Io.Dir.cwd().statFile(t.io, mscms, .{})) |_| true else |_| false;
+    const synced_mscms = syncMscmsShim(t, rc, exe_dir, "Affinity");
+    if (synced_mscms > 0) t.logLine("   Enabled the local mscms compatibility shim for Affinity");
+    // Shared base environment (Python affinity_launch_base_env): d3d12/mscms
+    // overrides and prefix Wine; never winetricks' mscoree=/mshtml= pair.
+    var env = try affinityLaunchBaseEnv(t, rc, exe_dir, wine_bin, if (synced_mscms > 0) true else null);
+    defer env.deinit();
     var overrides: std.ArrayList(u8) = .empty;
-    try overrides.appendSlice(t.alloc, "d3d12=n,b;d3d12core=n,b");
-    if (has_mscms or synced_mscms > 0) try overrides.appendSlice(t.alloc, ";mscms=n,b");
+    if (env.get("WINEDLLOVERRIDES")) |v| try overrides.appendSlice(t.alloc, v);
 
     forceWineX11IfWayland(t, rc, &env);
 

@@ -199,7 +199,7 @@ pub const App = struct {
     dlg_ob_count: usize = 0,
     /// Per-dialog text/file values (indexed by elem index). Filled by the
     /// Browse button (zenity) today; keyboard editing comes later.
-    dlg_texts: [8][240]u8 = undefined,
+    dlg_texts: [8][8192]u8 = undefined,
     dlg_text_lens: [8]usize = @splat(0),
     /// Per-dialog slider values (DPI: 96..480, step 12).
     dlg_sliders: [8]u32 = @splat(96),
@@ -349,7 +349,7 @@ pub const App = struct {
     prompt_n_choices: usize = 0,
     prompt_default: u8 = 0,
     prompt_sel: u8 = 0,
-    prompt_input: [512]u8 = undefined,
+    prompt_input: [8192]u8 = undefined,
     prompt_input_len: usize = 0,
 
     // interaction plumbing

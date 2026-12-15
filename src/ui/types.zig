@@ -17,6 +17,7 @@ pub const PAGE_ICONS = [_][]const u8{
 
 const distro_mod = @import("../platform/distro.zig");
 const gpu_mod = @import("../platform/gpu.zig");
+const health = @import("../health.zig");
 
 pub const Scan = struct {
     distro: distro_mod.Distro = .{},
@@ -39,6 +40,9 @@ pub const Scan = struct {
     wine_build: []const u8 = "",
     has_affinity: bool = false,
     installed_apps: []const []const u8 = &.{},
+    // detected Windows components and host integration for the current prefix
+    components: health.Components = .{},
+    system_deps: health.SystemDeps = .{},
 };
 
 pub const Install = struct { name: []const u8, desc: []const u8 };

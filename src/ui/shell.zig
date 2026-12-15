@@ -138,11 +138,17 @@ pub fn drawRail(app: anytype, cr: ?*cairo.cairo_t, fh: f64) void {
                 app.fillRound(cr, bx, y, bw, bh, 14, rgb.alpha(pal().tx, 0.06));
             }
             const icol: Col = if (active) on_text else pal().dim;
-            // shrink labels that don't fit the 76px button ("Troubleshoot")
-            var lf: []const u8 = F_REG11;
-            if (app.textSize(cr, lf, name).w > bw - 8) {
-                lf = "Inter Variable 10";
-                if (app.textSize(cr, lf, name).w > bw - 8) lf = "Inter Variable 9";
+            // Shrink labels that don't fit the 76px button ("Troubleshoot",
+            // which still overflowed at 11/10px); fall back to an ellipsis if
+            // even the smallest rail size is too wide.
+            const label_max = bw - 8;
+            const label_fonts = [_][]const u8{ F_REG11, "Inter Variable 10", "Inter Variable 9", "Inter Variable 8" };
+            var lf: []const u8 = label_fonts[label_fonts.len - 1];
+            for (label_fonts) |cand| {
+                if (app.textSize(cr, cand, name).w <= label_max) {
+                    lf = cand;
+                    break;
+                }
             }
             // center the icon+label group as one unit inside the highlight
             const fs_t = app.textSize(cr, lf, name);
@@ -150,7 +156,11 @@ pub fn drawRail(app: anytype, cr: ?*cairo.cairo_t, fh: f64) void {
             const gtop = y + (bh - group_h) / 2;
             app.navIcon(cr, PAGE_ICONS[i], bx + bw / 2, gtop + 10, 20, icol);
 
-            app.text(cr, bx + (bw - fs_t.w) / 2, gtop + 24, lf, name, icol);
+            if (fs_t.w <= label_max) {
+                app.text(cr, bx + (bw - fs_t.w) / 2, gtop + 24, lf, name, icol);
+            } else {
+                app.textElided(cr, bx + 4, gtop + 24, lf, name, icol, label_max);
+            }
             app.register(bx, y, bw, bh, id);
         }
     }

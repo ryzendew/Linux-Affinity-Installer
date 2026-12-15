@@ -171,7 +171,7 @@ pub const Task = struct {
     prompt_choices: [4][48]u8 = undefined,
     prompt_choice_lens: [4]usize = .{ 0, 0, 0, 0 },
     prompt_n_choices: usize = 0,
-    prompt_answer_buf: [200]u8 = undefined,
+    prompt_answer_buf: [8192]u8 = undefined,
     prompt_answer_len: usize = 0,
     /// Blocking-mode responder (CLI): called synchronously by `askPrompt`.
     prompt_fn: ?*const fn (ctx: ?*anyopaque, prompt: *const PromptView) ?[]const u8 = null,

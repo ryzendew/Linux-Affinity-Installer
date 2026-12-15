@@ -18,6 +18,7 @@ const manager_commands = @import("manager/commands.zig");
 const manager_release = @import("manager/release.zig");
 const manager_renderer = @import("manager/renderer.zig");
 const manager_discover = @import("manager/discover.zig");
+const health = @import("health.zig");
 
 pub fn homeOf(alloc: std.mem.Allocator, environ: std.process.Environ) []const u8 {
     // scan the raw POSIX environment for HOME=
@@ -86,6 +87,50 @@ pub fn cmdDoctor(alloc: std.mem.Allocator, io: std.Io, environ: std.process.Envi
         } else |_| {}
     } else |_| {}
     w.print(alloc, "exists: {} | drive_c: {}\n", .{ exists, is_pfx }) catch {};
+
+    const entries = environ.block.view().slice;
+    const comps = health.detect(alloc, io, home, entries, pfx);
+    w.appendSlice(alloc, "== components ==\n") catch {};
+    w.print(alloc, "webview2      : {s}\n", .{if (comps.webview2) "installed" else "not installed"}) catch {};
+    w.print(alloc, "dotnet48      : {s}\n", .{if (comps.dotnet48) "installed" else "not installed"}) catch {};
+    w.print(alloc, "corefonts     : {s}\n", .{if (comps.corefonts) "installed" else "not installed"}) catch {};
+    w.print(alloc, "tahoma        : {s}\n", .{if (comps.tahoma) "installed" else "not installed"}) catch {};
+    w.print(alloc, "vcrun2022     : {s}\n", .{if (comps.vcrun2022) "installed" else "not installed"}) catch {};
+    w.print(alloc, "msxml3        : {s}\n", .{if (comps.msxml3) "installed" else "not installed"}) catch {};
+    w.print(alloc, "msxml6        : {s}\n", .{if (comps.msxml6) "installed" else "not installed"}) catch {};
+    w.print(alloc, "winmetadata   : {s}\n", .{if (comps.winmetadata) "installed" else "not installed"}) catch {};
+    w.print(alloc, "winrt_facades : {s}\n", .{if (comps.winrt_facades) "installed" else "not installed"}) catch {};
+    w.print(alloc, "vkd3d         : {s}{s}{s}\n", .{ if (comps.vkd3d) "installed" else "not installed", if (comps.vkd3d and comps.vkd3d_version.len > 0) " " else "", comps.vkd3d_version }) catch {};
+    w.print(alloc, "dxvk          : {s}\n", .{if (comps.dxvk) "installed" else "not installed"}) catch {};
+    w.print(alloc, "renderer      : {s}\n", .{if (comps.renderer_configured) comps.renderer else "not set"}) catch {};
+    if (comps.backend_preference.len > 0) w.print(alloc, "gpu preference: {s}\n", .{comps.backend_preference}) catch {};
+    w.print(alloc, "opencl_pref   : {}\n", .{comps.opencl_enabled}) catch {};
+    w.print(alloc, "plugin_loader : {} | winefix: {}\n", .{ comps.plugin_loader, comps.winefix }) catch {};
+    w.print(alloc, "handler       : {} | app_menu: {} | sign_in_links: {}\n", .{ comps.affinity_handler, comps.desktop_entry, comps.url_handler and comps.url_handler_default }) catch {};
+
+    const deps = health.detectSystemDeps(alloc, io, home, entries);
+    w.appendSlice(alloc, "== system deps ==\n") catch {};
+    w.print(alloc, "wine={} winetricks={} wget={} curl={} tar={} jq={} archive={s} zstd={s} xz={s} dotnet_sdk={}\n", .{
+        deps.wine, deps.winetricks, deps.wget, deps.curl, deps.tar, deps.jq,
+        if (deps.archive_tool.len > 0) deps.archive_tool else "none",
+        if (deps.zstd_tool.len > 0) deps.zstd_tool else "none",
+        if (deps.xz_tool.len > 0) deps.xz_tool else "none",
+        deps.dotnet_sdk,
+    }) catch {};
+    if (deps.missing_required.len > 0) {
+        w.appendSlice(alloc, "missing required:") catch {};
+        for (deps.missing_required) |m| w.print(alloc, " {s}", .{m}) catch {};
+        w.append(alloc, '\n') catch {};
+    } else {
+        w.appendSlice(alloc, "missing required: none\n") catch {};
+    }
+    if (deps.missing_optional.len > 0) {
+        w.appendSlice(alloc, "missing optional:") catch {};
+        for (deps.missing_optional) |m| w.print(alloc, " {s}", .{m}) catch {};
+        w.append(alloc, '\n') catch {};
+    } else {
+        w.appendSlice(alloc, "missing optional: none\n") catch {};
+    }
 
     try std.Io.File.stdout().writeStreamingAll(io, w.items);
 }
@@ -228,9 +273,13 @@ pub fn printEvent(ctx: ?*anyopaque, event: []const u8) void {
 /// The io the CLI reads prompt answers through (set by cmdTask).
 var cli_io: std.Io = undefined;
 
+/// Static answer storage: the prompt callback returns slices that the task
+/// copies immediately, so it must not point at a stack frame that has ended.
+var cli_answer_buf: [8192]u8 = undefined;
+
 pub fn cliPrompt(ctx: ?*anyopaque, p: *const task_mod.PromptView) ?[]const u8 {
     _ = ctx;
-    var out: [720]u8 = undefined;
+    const out = &cli_answer_buf;
     const w = std.debug.print;
     if (p.kind == .password) {
         w("\n{s}\n{s}\npassword: ", .{ p.title, p.message });
@@ -243,7 +292,7 @@ pub fn cliPrompt(ctx: ?*anyopaque, p: *const task_mod.PromptView) ?[]const u8 {
         }
         w("\nchoice: ", .{});
     }
-    var buf: [256]u8 = undefined;
+    var buf: [8192]u8 = undefined;
     var reader = std.Io.File.stdin().reader(cli_io, &buf);
     var r: *std.Io.Reader = &reader.interface;
     const line = r.takeDelimiterExclusive('\n') catch return null;

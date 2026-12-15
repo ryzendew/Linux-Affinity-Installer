@@ -24,9 +24,34 @@ const pal = theme.pal;
 const RowSpec = @import("forms.zig").RowSpec;
 const ColCard = @import("forms.zig").ColCard;
 
+fn joinNames(buf: []u8, names: []const []const u8) []const u8 {
+    var len: usize = 0;
+    for (names, 0..) |n, i| {
+        if (i > 0 and len + 2 <= buf.len) {
+            buf[len] = ',';
+            buf[len + 1] = ' ';
+            len += 2;
+        }
+        if (len >= buf.len) break;
+        const take = @min(n.len, buf.len - len);
+        @memcpy(buf[len..][0..take], n[0..take]);
+        len += take;
+    }
+    return buf[0..len];
+}
+
+fn rendererLabel(raw: []const u8) []const u8 {
+    if (std.ascii.eqlIgnoreCase(raw, "vulkan")) return "Vulkan";
+    if (std.ascii.eqlIgnoreCase(raw, "gl") or std.ascii.eqlIgnoreCase(raw, "opengl")) return "OpenGL";
+    if (std.ascii.eqlIgnoreCase(raw, "gdi")) return "GDI";
+    return raw;
+}
+
 pub fn pageSetup(app: anytype, cr: ?*cairo.cairo_t, x: f64, y0: f64, w: f64) f64 {
         var y = y0;
         const s = &app.info;
+        const comp = &s.components;
+        const prefix_ok = s.prefix_exists and s.prefix_is_prefix;
         const title: []const u8 = if (s.has_affinity)
             "Affinity is ready to use"
         else if (s.prefix_exists and s.wine_version.len > 0)
@@ -78,10 +103,54 @@ pub fn pageSetup(app: anytype, cr: ?*cairo.cairo_t, x: f64, y0: f64, w: f64) f64
             "Auto-detected for this install"
         else
             "Not detected in this install";
+
+        var gpu_desc_buf: [192]u8 = undefined;
+        const gpu_desc: []const u8 = if (comp.vkd3d and comp.dxvk)
+            if (comp.vkd3d_version.len > 0)
+                std.fmt.bufPrint(&gpu_desc_buf, "vkd3d-proton {s} · DXVK installed", .{comp.vkd3d_version}) catch "vkd3d-proton and DXVK installed"
+            else
+                "vkd3d-proton and DXVK installed"
+        else if (comp.vkd3d)
+            if (comp.vkd3d_version.len > 0)
+                std.fmt.bufPrint(&gpu_desc_buf, "vkd3d-proton {s} installed", .{comp.vkd3d_version}) catch "vkd3d-proton installed"
+            else
+                "vkd3d-proton installed"
+        else if (comp.dxvk)
+            "DXVK installed · vkd3d-proton missing"
+        else
+            "vkd3d-proton or DXVK, with OpenCL";
+        const gpu_badge: []const u8 = if (!prefix_ok)
+            "Not set up"
+        else if (comp.vkd3d or comp.dxvk)
+            "Installed"
+        else
+            "Not installed";
+        const app_menu_desc: []const u8 = if (!prefix_ok)
+            "Menu entry appears after setup"
+        else if (comp.desktop_entry)
+            "Menu entry for this install found"
+        else
+            "No menu entry for this install";
+        const app_menu_badge: []const u8 = if (comp.desktop_entry) "On" else "Off";
+        const opening_desc: []const u8 = if (comp.affinity_handler)
+            "Document handler installed"
+        else if (!prefix_ok)
+            "Available after setup"
+        else
+            "Double-click Affinity documents";
+        const opening_badge: []const u8 = if (comp.affinity_handler) "Ready" else "Not set";
+        const signin_ok = comp.url_handler and comp.url_handler_default;
+        const signin_desc: []const u8 = if (signin_ok)
+            "affinity:// handler is registered"
+        else if (!prefix_ok)
+            "Registered after setup"
+        else
+            "affinity:// handler not registered";
+        const signin_badge: []const u8 = if (signin_ok) "On" else "Off";
         y = components.cols(app, cr, x, y, w, &[_]ColCard{
             .{ .header = "Graphics", .rows = &[_]RowSpec{
                 .{ .title = "Graphics engine", .desc = "Windows 11 is set with your choice", .seg = app.seg_graphics },
-                .{ .title = "GPU rendering", .desc = "vkd3d-proton or DXVK, with OpenCL", .actions = &.{"Set Up"} },
+                .{ .title = "GPU rendering", .desc = gpu_desc, .badge = gpu_badge, .badge_tone = if (comp.vkd3d or comp.dxvk) .ok else if (prefix_ok) .bad else .neutral, .actions = &.{"Set Up"} },
                 .{ .title = "Graphics card", .desc = "For computers with more than one", .actions = &.{"Choose"} },
                 .{ .title = "Display size", .desc = "DPI scaling", .actions = &.{"Adjust"} },
             } },
@@ -89,9 +158,9 @@ pub fn pageSetup(app: anytype, cr: ?*cairo.cairo_t, x: f64, y0: f64, w: f64) f64
             .{ .header = "Your computer", .rows = &[_]RowSpec{
                 .{ .title = "Wine version", .desc = wine_desc, .badge = wine_badge },
                 .{ .title = "Installed apps", .desc = "Auto-detected for this install", .badge = apps_badge },
-                .{ .title = "App menu", .desc = "Launch Affinity like any other app", .badge = "On" },
-                .{ .title = "Opening files", .desc = "Double-click Affinity documents", .actions = &.{"Repair"} },
-                .{ .title = "Sign-in links", .desc = "Browser sign-in returns to Affinity", .badge = "On" },
+                .{ .title = "App menu", .desc = app_menu_desc, .badge = app_menu_badge, .badge_tone = if (comp.desktop_entry) .ok else if (prefix_ok) .bad else .neutral },
+                .{ .title = "Opening files", .desc = opening_desc, .badge = opening_badge, .badge_tone = if (comp.affinity_handler) .ok else .neutral, .actions = &.{"Repair"} },
+                .{ .title = "Sign-in links", .desc = signin_desc, .badge = signin_badge, .badge_tone = if (signin_ok) .ok else if (prefix_ok) .bad else .neutral },
             } },
         });
         return y;
@@ -154,33 +223,170 @@ pub fn pageInstalls(app: anytype, cr: ?*cairo.cairo_t, x: f64, y0: f64, w: f64) 
 
 pub fn pageTroubleshoot(app: anytype, cr: ?*cairo.cairo_t, x: f64, y0: f64, w: f64) f64 {
         var y = y0;
+        const s = &app.info;
+        const comp = &s.components;
+        const deps = &s.system_deps;
+        const prefix_ok = s.prefix_exists and s.prefix_is_prefix;
         var wine_desc_buf: [96]u8 = undefined;
-        const wine_desc: []const u8 = if (app.info.wine_version.len > 0)
-            std.fmt.bufPrint(&wine_desc_buf, "Using Wine {s}", .{app.info.wine_version}) catch "Keeps apps and settings"
+        const wine_desc: []const u8 = if (s.wine_version.len > 0)
+            std.fmt.bufPrint(&wine_desc_buf, "Using Wine {s}", .{s.wine_version}) catch "Keeps apps and settings"
         else
-            "Keeps apps and settings";
+            "Wine not detected";
+
+        const fonts_badge: []const u8 = if (!prefix_ok) "Not set up" else if (comp.fontsReady()) "Ready" else if (comp.fontCount() > 0) "Partial" else "Missing";
+        const fonts_desc: []const u8 = if (!prefix_ok)
+            "Set up the Wine prefix first"
+        else if (comp.corefonts and comp.tahoma)
+            "Core fonts and Tahoma installed"
+        else if (comp.corefonts)
+            "Core fonts installed · Tahoma missing"
+        else if (comp.tahoma)
+            "Tahoma installed · Core fonts missing"
+        else
+            "Core fonts and Tahoma missing";
+
+        var canva_desc_buf: [240]u8 = undefined;
+        var canva_miss_buf: [160]u8 = undefined;
+        var canva_missing: [3][]const u8 = undefined;
+        var canva_missing_n: usize = 0;
+        if (!comp.winmetadata) {
+            canva_missing[canva_missing_n] = "WinMetadata";
+            canva_missing_n += 1;
+        }
+        if (!comp.winrt_facades) {
+            canva_missing[canva_missing_n] = "WinRT facades";
+            canva_missing_n += 1;
+        }
+        if (!(comp.url_handler and comp.url_handler_default)) {
+            canva_missing[canva_missing_n] = "affinity:// handler";
+            canva_missing_n += 1;
+        }
+        const canva_ok = prefix_ok and canva_missing_n == 0;
+        const canva_desc: []const u8 = if (!prefix_ok)
+            "Sign-in does not finish"
+        else if (canva_ok)
+            "WinMetadata, facades and handler ready"
+        else
+            std.fmt.bufPrint(&canva_desc_buf, "Missing: {s}", .{joinNames(&canva_miss_buf, canva_missing[0..canva_missing_n])}) catch "Sign-in needs repair";
+        const canva_badge: []const u8 = if (canva_ok) "Ready" else if (prefix_ok) "Needs fix" else "Not set up";
+
+        const wm_badge: []const u8 = if (!prefix_ok) "Not set up" else if (comp.winmetadata) "Installed" else "Missing";
+        const wm_desc: []const u8 = if (!prefix_ok) "Set up the Wine prefix first" else if (comp.winmetadata) "WinMetadata files installed" else "WinMetadata files missing";
+        const wv_badge: []const u8 = if (!prefix_ok) "Not set up" else if (comp.webview2) "Installed" else "Missing";
+        const wv_desc: []const u8 = if (!prefix_ok) "Set up the Wine prefix first" else if (comp.webview2) "WebView2 runtime installed" else "WebView2 runtime not installed";
+        const loader_ok = comp.plugin_loader and comp.winefix;
+        const loader_desc: []const u8 = if (loader_ok)
+            "Plugin loader and WineFix installed"
+        else if (comp.plugin_loader)
+            "Plugin loader installed · WineFix missing"
+        else
+            "Plugin loader and WineFix not installed";
+        const loader_badge: []const u8 = if (!prefix_ok) "Not set up" else if (loader_ok) "Installed" else if (comp.plugin_loader or comp.winefix) "Partial" else "Missing";
+
+        var dep_desc_buf: [256]u8 = undefined;
+        var dep_missing_buf: [180]u8 = undefined;
+        var dep_opt_buf: [120]u8 = undefined;
+        const deps_ok = deps.requiredPresent();
+        const dep_desc: []const u8 = if (!deps_ok)
+            std.fmt.bufPrint(&dep_desc_buf, "Missing: {s}", .{joinNames(&dep_missing_buf, deps.missing_required)}) catch "Required tools missing"
+        else if (deps.missing_optional.len > 0)
+            std.fmt.bufPrint(&dep_desc_buf, "All required found · optional: {s}", .{joinNames(&dep_opt_buf, deps.missing_optional)}) catch "All required tools found"
+        else
+            "All system tools found";
+        var dep_badge_buf: [48]u8 = undefined;
+        const dep_badge: []const u8 = if (deps_ok) "Installed" else std.fmt.bufPrint(&dep_badge_buf, "Missing {d}", .{deps.missingRequiredCount()}) catch "Missing";
+
+        const wc_count = comp.winetricksCount();
+        var wc_desc_buf: [256]u8 = undefined;
+        var wc_missing_buf: [160]u8 = undefined;
+        var wc_missing: [6][]const u8 = undefined;
+        var wc_missing_n: usize = 0;
+        if (!comp.dotnet48) {
+            wc_missing[wc_missing_n] = ".NET 4.8";
+            wc_missing_n += 1;
+        }
+        if (!comp.corefonts) {
+            wc_missing[wc_missing_n] = "Core fonts";
+            wc_missing_n += 1;
+        }
+        if (!comp.vcrun2022) {
+            wc_missing[wc_missing_n] = "VC++ 2022";
+            wc_missing_n += 1;
+        }
+        if (!comp.msxml3) {
+            wc_missing[wc_missing_n] = "MSXML 3";
+            wc_missing_n += 1;
+        }
+        if (!comp.msxml6) {
+            wc_missing[wc_missing_n] = "MSXML 6";
+            wc_missing_n += 1;
+        }
+        if (!comp.tahoma) {
+            wc_missing[wc_missing_n] = "Tahoma";
+            wc_missing_n += 1;
+        }
+        const wc_desc: []const u8 = if (!prefix_ok)
+            ".NET, fonts and runtimes"
+        else if (wc_count == 6)
+            "All Windows components installed"
+        else
+            std.fmt.bufPrint(&wc_desc_buf, "Missing: {s}", .{joinNames(&wc_missing_buf, wc_missing[0..wc_missing_n])}) catch ".NET and fonts";
+        var wc_badge_buf: [48]u8 = undefined;
+        const wc_badge: []const u8 = if (!prefix_ok)
+            "Not set up"
+        else if (wc_count == 6)
+            "Installed"
+        else
+            std.fmt.bufPrint(&wc_badge_buf, "{d}/6", .{wc_count}) catch "Partial";
+
+        var renderer_desc_buf: [160]u8 = undefined;
+        const renderer_desc: []const u8 = if (!prefix_ok)
+            "Windows 11 with Vulkan or OpenGL"
+        else if (comp.renderer_configured)
+            std.fmt.bufPrint(&renderer_desc_buf, "Windows 11 · {s} renderer", .{rendererLabel(comp.renderer)}) catch "Windows 11 renderer configured"
+        else
+            "Windows 11 · renderer not set";
+
+        var backend_desc_buf: [224]u8 = undefined;
+        const backend_desc: []const u8 = if (!prefix_ok)
+            "Switch between VKD3D and DXVK"
+        else if (comp.vkd3d and comp.dxvk)
+            if (comp.vkd3d_version.len > 0)
+                std.fmt.bufPrint(&backend_desc_buf, "vkd3d-proton {s} · DXVK installed", .{comp.vkd3d_version}) catch "vkd3d-proton and DXVK installed"
+            else
+                "vkd3d-proton and DXVK installed"
+        else if (comp.vkd3d)
+            if (comp.vkd3d_version.len > 0)
+                std.fmt.bufPrint(&backend_desc_buf, "vkd3d-proton {s} installed", .{comp.vkd3d_version}) catch "vkd3d-proton installed"
+            else
+                "vkd3d-proton installed"
+        else if (comp.dxvk)
+            "DXVK installed · vkd3d-proton missing"
+        else
+            "No GPU runtime installed";
+
         y = components.cols(app, cr, x, y, w, &[_]ColCard{
             .{ .header = "Common fixes", .rows = &[_]RowSpec{
-                .{ .title = "Fonts", .desc = "Missing or wrong lettering", .actions = &.{"Check Fonts"} },
-                .{ .title = "Canva sign-in", .desc = "Sign-in does not finish", .actions = &.{ "Fix", "Paste Link" } },
+                .{ .title = "Fonts", .desc = fonts_desc, .badge = fonts_badge, .badge_tone = if (!prefix_ok) .neutral else if (comp.fontsReady()) .ok else if (comp.fontCount() > 0) .warn else .bad, .actions = &.{"Check Fonts"} },
+                .{ .title = "Canva sign-in", .desc = canva_desc, .badge = canva_badge, .badge_tone = if (canva_ok) .ok else if (prefix_ok) .bad else .neutral, .actions = &.{ "Fix", "Paste Link" } },
                 .{ .title = "Saving preferences", .desc = "Settings are forgotten", .actions = &.{"Fix Settings"} },
-                .{ .title = "Windows metadata", .desc = "Replace damaged files", .actions = &.{"Reinstall"} },
+                .{ .title = "Windows metadata", .desc = wm_desc, .badge = wm_badge, .badge_tone = if (!prefix_ok) .neutral else if (comp.winmetadata) .ok else .bad, .actions = &.{"Reinstall"} },
             } },
             .{ .header = "Patches", .rows = &[_]RowSpec{
-                .{ .title = "Help system", .desc = "WebView2 runtime", .actions = &.{"Install WebView2"} },
+                .{ .title = "Help system", .desc = wv_desc, .badge = wv_badge, .badge_tone = if (!prefix_ok) .neutral else if (comp.webview2) .ok else .bad, .actions = &.{"Install WebView2"} },
                 .{ .title = "Colored icons", .desc = "Bring back v2 colors", .actions = &.{"Apply"} },
-                .{ .title = "Plugin loader and WineFix", .desc = "Latest release", .actions = &.{"Install Loader"} },
+                .{ .title = "Plugin loader and WineFix", .desc = loader_desc, .badge = loader_badge, .badge_tone = if (!prefix_ok) .neutral else if (loader_ok) .ok else if (comp.plugin_loader or comp.winefix) .warn else .bad, .actions = &.{"Install Loader"} },
             } },
         }, &[_]ColCard{
             .{ .header = "Setup steps", .rows = &[_]RowSpec{
-                .{ .title = "Wine", .desc = "Download and configure only", .actions = &.{"Set Up Wine"} },
-                .{ .title = "System packages", .desc = "Required by Linux", .actions = &.{"Install Packages"} },
-                .{ .title = "Windows components", .desc = ".NET and fonts", .actions = &.{"Install Components"} },
+                .{ .title = "Wine", .desc = wine_desc, .badge = if (s.wine_version.len > 0) "Ready" else "Missing", .badge_tone = if (s.wine_version.len > 0) .ok else if (prefix_ok) .bad else .neutral, .actions = &.{"Set Up Wine"} },
+                .{ .title = "System packages", .desc = dep_desc, .badge = dep_badge, .badge_tone = if (deps_ok) .ok else .bad, .actions = &.{"Install Packages"} },
+                .{ .title = "Windows components", .desc = wc_desc, .badge = wc_badge, .badge_tone = if (!prefix_ok) .neutral else if (wc_count == 6) .ok else .warn, .actions = &.{"Install Components"} },
             } },
             .{ .header = "Wine tools", .rows = &[_]RowSpec{
                 .{ .title = "Wine version", .desc = wine_desc, .actions = &.{ "Switch", "Update" } },
-                .{ .title = "Windows version and renderer", .desc = "Windows 11 with Vulkan or OpenGL", .actions = &.{"Set Windows 11 + Renderer"} },
-                .{ .title = "Rendering backend", .desc = "Switch between VKD3D and DXVK", .actions = &.{ "Switch to VKD3D", "Switch to DXVK" } },
+                .{ .title = "Windows version and renderer", .desc = renderer_desc, .actions = &.{"Set Windows 11 + Renderer"} },
+                .{ .title = "Rendering backend", .desc = backend_desc, .actions = &.{ "Switch to VKD3D", "Switch to DXVK" } },
                 .{ .title = "Wine configuration", .desc = "Windows version and libraries", .actions = &.{"Open"} },
                 .{ .title = "Winetricks", .desc = "Extra components", .actions = &.{"Open Winetricks"} },
             } },
@@ -397,6 +603,26 @@ pub fn pageSpecs(app: anytype, cr: ?*cairo.cairo_t, x: f64, y0: f64, w: f64) f64
             s.installed_apps[0]
         else
             std.fmt.bufPrint(&apps_summary_buf, "{s} +{d}", .{ s.installed_apps[0], s.installed_apps.len - 1 }) catch "Installed";
+        var sys_badge_buf: [48]u8 = undefined;
+        const sys_badge: []const u8 = if (s.system_deps.requiredPresent())
+            "All installed"
+        else
+            std.fmt.bufPrint(&sys_badge_buf, "Missing {d}", .{s.system_deps.missingRequiredCount()}) catch "Missing";
+        var wc_spec_badge_buf: [48]u8 = undefined;
+        const wc_spec_badge: []const u8 = std.fmt.bufPrint(&wc_spec_badge_buf, "{d}/6 installed", .{s.components.winetricksCount()}) catch "Not checked";
+        var renderer_spec_buf: [48]u8 = undefined;
+        const renderer_spec_badge: []const u8 = if (s.components.renderer_configured)
+            std.fmt.bufPrint(&renderer_spec_buf, "{s}", .{rendererLabel(s.components.renderer)}) catch "Configured"
+        else
+            "Not set";
+        var vkd3d_spec_buf: [40]u8 = undefined;
+        const vkd3d_spec_badge: []const u8 = if (s.components.vkd3d)
+            if (s.components.vkd3d_version.len > 0)
+                std.fmt.bufPrint(&vkd3d_spec_buf, "{s}", .{s.components.vkd3d_version}) catch "Installed"
+            else
+                "Installed"
+        else
+            "Not installed";
         y = components.hero(app, cr, x, y, w, "Detected system", s.distro.pretty_name, sub, &.{ "Detect Again", "Copy Report" });
         return components.cols(app, cr, x, y, w, &[_]ColCard{
             .{ .header = "Distribution", .rows = &[_]RowSpec{
@@ -424,12 +650,16 @@ pub fn pageSpecs(app: anytype, cr: ?*cairo.cairo_t, x: f64, y0: f64, w: f64) f64
                 .{ .title = "Wine", .badge = wine_badge },
                 .{ .title = "Affinity apps", .badge = apps_badge },
                 .{ .title = "Prefix", .badge = if (s.prefix_is_prefix) "Ready" else if (s.prefix_exists) "Found" else "Not set up" },
-                .{ .title = "System packages", .badge = "Checked on Setup" },
-                .{ .title = "Windows components", .badge = "Checked on Setup" },
+                .{ .title = "System packages", .badge = sys_badge, .badge_tone = if (s.system_deps.requiredPresent()) .ok else .bad },
+                .{ .title = "Windows components", .badge = wc_spec_badge, .badge_tone = if (s.components.winetricksCount() == 6) .ok else .bad },
+                .{ .title = "WebView2 runtime", .desc = "Affinity v3 Help pages", .badge = if (s.components.webview2) "Installed" else "Not installed", .badge_tone = if (s.components.webview2) .ok else .warn },
+                .{ .title = "Renderer", .badge = renderer_spec_badge, .badge_tone = if (s.components.renderer_configured) .ok else .warn },
             } },
             .{ .header = "Graphics support", .rows = &[_]RowSpec{
                 .{ .title = "Vulkan", .desc = "Needed for vkd3d and DXVK", .badge = if (s.has_vulkan) "Available" else "Not found" },
                 .{ .title = "OpenCL", .desc = "Needed for GPU acceleration", .badge = if (s.opencl.len > 0) "Available" else "Not found" },
+                .{ .title = "vkd3d-proton", .desc = "Direct3D 12 translation", .badge = vkd3d_spec_badge, .badge_tone = if (s.components.vkd3d) .ok else .warn },
+                .{ .title = "DXVK", .desc = "Direct3D 9/10/11 translation", .badge = if (s.components.dxvk) "Installed" else "Not installed", .badge_tone = if (s.components.dxvk) .ok else .warn },
                 .{ .title = "Recommended engine", .desc = "Based on this system", .badge = if (s.has_vulkan) "Vulkan" else "GDI" },
             } },
         });

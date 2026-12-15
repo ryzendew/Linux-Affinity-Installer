@@ -257,6 +257,7 @@ test {
     _ = @import("platform/pins.zig");
     _ = @import("platform/process.zig");
     _ = @import("platform/proc.zig");
+    _ = @import("health.zig");
     _ = @import("apps/gpucfg.zig");
     _ = @import("apps/fonts.zig");
     _ = @import("apps/install.zig");

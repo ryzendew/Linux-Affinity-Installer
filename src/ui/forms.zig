@@ -84,7 +84,7 @@ pub const FORMS = [_]Form{
         E(.p, "Installing system packages may ask for administrator permission using the desktop's polkit prompt. In a headless session the password is asked in the task dialog.", &.{}),
     } },
     .{ .action = "Paste Link", .elems = &[_]Elem{
-        E(.text, "Sign-in link", &.{}),
+        E(.text, "Sign-in link (Ctrl+V to paste)", &.{}),
     } },
     .{ .action = "Configure", .elems = &[_]Elem{
         E(.p, "What would you like to do for this install?", &.{}),
@@ -222,6 +222,8 @@ pub const oc_file_form = Form{ .action = "One-Click: File", .elems = &[_]Elem{
     E(.file, "Installer file", &.{}),
 } };
 
+pub const BadgeTone = enum { neutral, ok, warn, bad };
+
 pub const RowSpec = struct {
     title: []const u8,
     desc: []const u8 = "",
@@ -230,7 +232,8 @@ pub const RowSpec = struct {
     toggle_slot: usize = 0, // which state slot the toggle flips
     seg: ?usize = null, // draw the graphics seg
     select: ?[]const []const u8 = null, // draw a select box
-    badge: []const u8 = "", // cyan status text (mockup <span>Running</span>)
+    badge: []const u8 = "", // status text (mockup <span>Running</span>)
+    badge_tone: BadgeTone = .neutral,
 };
 
 pub const ColCard = struct {

@@ -76,14 +76,20 @@ pub fn drawPrompt(app: anytype, cr: ?*cairo.cairo_t, fw: f64, fh: f64) void {
                     @memset(shown_buf[0..n], '*');
                     break :blk shown_buf[0..n];
                 } else val;
+                cairo.cairo_save(cr);
+                cairo.cairo_rectangle(cr, dx + 20, y, box_w, 38);
+                cairo.cairo_clip(cr);
                 app.text(cr, dx + 32, y + 10, F_REG, shown, pal().tx);
-                // caret
+                cairo.cairo_restore(cr);
+                // caret (hidden once the pasted value is longer than the box)
                 const cw = if (app.prompt_kind == .password and shown.len > 0)
+                    0
+                else if (shown.len > 512)
                     0
                 else
                     app.textSize(cr, F_REG, shown).w;
                 const hh = app.textSize(cr, F_REG, "Ag").h;
-                if (cw >= 0 and shown.len < box_w - 30) {
+                if (cw > 0 and cw < box_w - 30) {
                     cairo.cairo_set_source_rgba(cr, pal().ac.r, pal().ac.g, pal().ac.b, 0.9);
                     cairo.cairo_rectangle(cr, dx + 33 + cw, y + 10, 1.5, hh);
                     cairo.cairo_fill(cr);

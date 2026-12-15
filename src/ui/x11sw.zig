@@ -30,8 +30,8 @@ pub const Input = struct {
     press_y: f32 = 0,
     release_x: f32 = 0,
     release_y: f32 = 0,
-    /// UTF-8 text typed this frame (printable keys), for prompt dialog inputs.
-    text_buf: [256]u8 = undefined,
+    /// UTF-8 text typed/pasted this frame (printable keys), for dialog inputs.
+    text_buf: [8192]u8 = undefined,
     text_len: usize = 0,
     key_backspace: bool = false,
     key_enter: bool = false,
@@ -61,6 +61,10 @@ pub const Window = struct {
     height: f32 = 800,
     input: Input = .{},
     delete_atom: c.Atom = 0,
+    clipboard_atom: c.Atom = 0,
+    utf8_atom: c.Atom = 0,
+    clipboard_prop: c.Atom = 0,
+    clipboard_requested: bool = false,
     ximg: ?*c.XImage = null,
     bytes_per_pixel: usize = 4,
 
@@ -97,7 +101,21 @@ pub const Window = struct {
             _ = c.XFlush(display);
         }
 
-        var w = Window{ .display = display, .window = win, .gc = gc, .delete_atom = del };
+        // clipboard paste (Ctrl+V / Shift+Insert / middle click) through the
+        // standard X selection request; the reply arrives as SelectionNotify
+        // in pump() and is pushed into the frame's text input.
+        const clipboard_atom = c.XInternAtom(display, "CLIPBOARD", 0);
+        const utf8_atom = c.XInternAtom(display, "UTF8_STRING", 0);
+        const clipboard_prop = c.XInternAtom(display, "AOL_CLIPBOARD", 0);
+        var w = Window{
+            .display = display,
+            .window = win,
+            .gc = gc,
+            .delete_atom = del,
+            .clipboard_atom = clipboard_atom,
+            .utf8_atom = utf8_atom,
+            .clipboard_prop = clipboard_prop,
+        };
 
         // wait for ConfigureNotify to get real size
         var ev: c.XEvent = undefined;
@@ -206,6 +224,43 @@ pub const Window = struct {
         _ = c.XCloseDisplay(self.display);
     }
 
+    fn requestClipboard(self: *Window) void {
+        if (self.clipboard_atom == 0 or self.clipboard_prop == 0) return;
+        self.clipboard_requested = true;
+        _ = c.XConvertSelection(self.display, self.clipboard_atom, self.utf8_atom, self.clipboard_prop, self.window, c.CurrentTime);
+        _ = c.XFlush(self.display);
+    }
+
+    fn readClipboardProperty(self: *Window) void {
+        if (self.clipboard_prop == 0) return;
+        var actual_type: c.Atom = 0;
+        var actual_format: c_int = 0;
+        var nitems: c_ulong = 0;
+        var bytes_after: c_ulong = 0;
+        var prop: [*c]u8 = null;
+        const status = c.XGetWindowProperty(
+            self.display,
+            self.window,
+            self.clipboard_prop,
+            0,
+            1024 * 1024,
+            1, // delete the property after reading
+            c.AnyPropertyType,
+            &actual_type,
+            &actual_format,
+            &nitems,
+            &bytes_after,
+            &prop,
+        );
+        if (status == 0 and prop != null) {
+            if (actual_format == 8 and nitems > 0) {
+                const bytes = @as([*]const u8, @ptrCast(prop))[0..@intCast(nitems)];
+                self.input.pushText(bytes);
+            }
+            _ = c.XFree(@ptrCast(prop));
+        }
+    }
+
     /// Drain queued events without blocking.
     pub fn pump(self: *Window) void {
         self.input.clicked = false;
@@ -234,6 +289,13 @@ pub const Window = struct {
                         self.input.wheel -= 1;
                         continue;
                     }
+                    if (ev.xbutton.button == 2) {
+                        // middle-click paste (X11's traditional text paste)
+                        self.input.mouse_x = @floatFromInt(ev.xbutton.x);
+                        self.input.mouse_y = @floatFromInt(ev.xbutton.y);
+                        self.requestClipboard();
+                        continue;
+                    }
                     self.input.mouse_down = true;
                     self.input.press_x = @floatFromInt(ev.xbutton.x);
                     self.input.press_y = @floatFromInt(ev.xbutton.y);
@@ -250,9 +312,15 @@ pub const Window = struct {
                 },
                 c.KeyPress => {
                     const sym = c.XLookupKeysym(&ev.xkey, 0);
+                    const ctrl = (ev.xkey.state & c.ControlMask) != 0;
+                    const shift = (ev.xkey.state & c.ShiftMask) != 0;
                     if (sym == 0xff1b) self.input.key_escape = true; // XK_Escape
                     if (sym == 0xff08) self.input.key_backspace = true; // BackSpace
                     if (sym == 0xff0d or sym == 0xff8d) self.input.key_enter = true; // Return / KP_Enter
+                    if ((sym == 0x0076 and ctrl) or (sym == 0xff63 and shift)) { // Ctrl+V / Shift+Insert
+                        self.requestClipboard();
+                        continue;
+                    }
                     if (sym >= 0x20 and sym <= 0x7e and (ev.xkey.state & c.ControlMask) == 0 and (ev.xkey.state & c.Mod4Mask) == 0) {
                         var ch: [1]u8 = .{@intCast(sym)};
                         if (ch[0] >= 'a' and ch[0] <= 'z' and (ev.xkey.state & c.ShiftMask) != 0) ch[0] -= 32;
@@ -267,6 +335,13 @@ pub const Window = struct {
                         } else if (ev.xkey.state & c.Mod4Mask != 0 or ev.xkey.state & c.ControlMask != 0) {
                             self.input.key_quit = true;
                         }
+                    }
+                },
+                c.SelectionNotify => {
+                    const sel = ev.xselection;
+                    if (sel.selection == self.clipboard_atom and self.clipboard_requested) {
+                        if (sel.property != 0) self.readClipboardProperty();
+                        self.clipboard_requested = false;
                     }
                 },
                 c.ClientMessage => {

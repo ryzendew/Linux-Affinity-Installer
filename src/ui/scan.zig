@@ -29,6 +29,7 @@ const manager_oplock = @import("../manager/oplock.zig");
 const manager_prefixlog = @import("../manager/prefixlog.zig");
 const manager_hoststate = @import("../manager/hoststate.zig");
 const manager_prefsseed = @import("../manager/prefsseed.zig");
+const health = @import("../health.zig");
 
 const theme = @import("theme.zig");
 const types = @import("types.zig");
@@ -481,6 +482,9 @@ pub fn doctor(app: anytype) !void {
             s.prefix_path = std.fmt.allocPrint(a, "{s}/.AffinityLinux", .{home}) catch "";
         }
         app.detectCurrentInstall(a, &s);
+        const environ_entries = app.environ.block.view().slice;
+        s.components = health.detect(a, io, app.home orelse "", environ_entries, s.prefix_path);
+        s.system_deps = health.detectSystemDeps(a, io, app.home orelse "", environ_entries);
         app.info = s;
         app.loadPrefixes(a);
         applog.info("system: distro={s} id={s} kernel={s} session={s} arch={s} gpus={d} opencl={d} prefix={s} exists={} is_prefix={} affinity={} wine={s} apps={d}", .{
@@ -498,6 +502,41 @@ pub fn doctor(app: anytype) !void {
             if (s.wine_version.len > 0) s.wine_version else "none",
             s.installed_apps.len,
         });
+        const comp = &s.components;
+        const deps = &s.system_deps;
+        applog.info("components: webview2={} dotnet48={} corefonts={} tahoma={} vcrun2022={} msxml3={} msxml6={} winmetadata={} winrt_facades={} handler={} vkd3d={} ({s}) dxvk={} renderer={s} configured={} backend_pref={s} opencl_enabled={} plugin_loader={} winefix={} app_menu={} sign_in_links={}", .{
+            comp.webview2, comp.dotnet48, comp.corefonts, comp.tahoma, comp.vcrun2022,
+            comp.msxml3, comp.msxml6, comp.winmetadata, comp.winrt_facades, comp.affinity_handler,
+            comp.vkd3d, comp.vkd3d_version, comp.dxvk, comp.renderer, comp.renderer_configured,
+            comp.backend_preference, comp.opencl_enabled, comp.plugin_loader, comp.winefix,
+            comp.desktop_entry, comp.url_handler and comp.url_handler_default,
+        });
+        applog.info("system deps: wine={} winetricks={} wget={} curl={} tar={} jq={} archive={s} zstd={s} xz={s} dotnet_sdk={} missing_required={d} missing_optional={d}", .{
+            deps.wine, deps.winetricks, deps.wget, deps.curl, deps.tar, deps.jq,
+            deps.archive_tool, deps.zstd_tool, deps.xz_tool, deps.dotnet_sdk,
+            deps.missing_required.len, deps.missing_optional.len,
+        });
+        const state = struct {
+            fn f(b: bool) []const u8 {
+                return if (b) "ok" else "missing";
+            }
+        }.f;
+        var log_buf: [720]u8 = undefined;
+        if (std.fmt.bufPrint(&log_buf, "Checked: WebView2 {s} · .NET 4.8 {s} · Fonts {s} · WinMetadata {s} · WinRT facades {s} · vkd3d {s} · DXVK {s} · Renderer {s} · App menu {s} · Sign-in links {s} · System packages {s}", .{
+            state(comp.webview2),
+            state(comp.dotnet48),
+            if (comp.fontsReady()) "ready" else if (comp.fontCount() > 0) "partial" else "missing",
+            state(comp.winmetadata),
+            state(comp.winrt_facades),
+            state(comp.vkd3d),
+            state(comp.dxvk),
+            if (comp.renderer_configured) comp.renderer else "not set",
+            state(comp.desktop_entry),
+            state(comp.url_handler and comp.url_handler_default),
+            if (deps.requiredPresent()) "ok" else "missing",
+        })) |line| {
+            app.logLine(line);
+        } else |_| {}
     }
 
 pub fn detectCurrentInstall(app: anytype, a: std.mem.Allocator, s: *Scan) void {

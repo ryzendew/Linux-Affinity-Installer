@@ -14,12 +14,16 @@ pub const Input = @import("x11sw.zig").Input;
 extern "c" fn close(fd: c_int) c_int;
 extern "c" fn ftruncate(fd: c_int, len: i64) c_int;
 extern "c" fn lseek(fd: c_int, off: i64, whence: c_int) i64;
+extern "c" fn pipe(fds: *[2]c_int) c_int;
 
 const XK_q: u32 = 0x0071;
+const XK_v: u32 = 0x0076;
+const XK_V: u32 = 0x0056;
 const XK_Escape: u32 = 0xff1b;
 const XK_BackSpace: u32 = 0xff08;
 const XK_Return: u32 = 0xff0d;
 const XK_KP_Enter: u32 = 0xff8d;
+const XK_Insert: u32 = 0xff63;
 
 const ShmBuf = struct {
     buf: ?*c.wl_buffer = null,
@@ -28,12 +32,25 @@ const ShmBuf = struct {
     offset: usize = 0, // into the pool mapping
 };
 
+const OfferInfo = struct {
+    window: *Window,
+    offer: ?*c.wl_data_offer = null,
+    has_utf8: bool = false,
+    has_text: bool = false,
+    is_selection: bool = false,
+};
+
 pub const Window = struct {
     display: ?*c.wl_display = null,
     registry: ?*c.wl_registry = null,
     compositor: ?*c.wl_compositor = null,
     shm: ?*c.wl_shm = null,
     seat: ?*c.wl_seat = null,
+    data_device_manager: ?*c.wl_data_device_manager = null,
+    data_device: ?*c.wl_data_device = null,
+    clipboard_offer: ?*c.wl_data_offer = null,
+    clipboard_info: ?*OfferInfo = null,
+    offers: [16]?*OfferInfo = @splat(null),
     wm_base: ?*c.xdg_wm_base = null,
     surface: ?*c.wl_surface = null,
     xdg_surface: ?*c.xdg_surface = null,
@@ -56,6 +73,7 @@ pub const Window = struct {
     xkb_state: ?*c.struct_xkb_state = null,
     super_held: bool = false,
     ctrl_held: bool = false,
+    shift_held: bool = false,
     frames: u64 = 0,
     // pending xdg configure
     ack_serial: u32 = 0,
@@ -96,6 +114,7 @@ pub const Window = struct {
         if (c.wl_display_roundtrip(display) < 0) return error.WaylandRoundtrip;
         if (self.compositor == null or self.shm == null or self.wm_base == null)
             return error.WaylandMissingGlobals;
+        self.ensureDataDevice();
 
         self.xkb_ctx = c.xkb_context_new(c.XKB_CONTEXT_NO_FLAGS);
 
@@ -135,6 +154,7 @@ pub const Window = struct {
     }
 
     pub fn deinit(self: *Window) void {
+        self.dropOffers();
         self.dropBuffers();
         if (self.xkb_state) |s| c.xkb_state_unref(s);
         if (self.xkb_keymap) |k| c.xkb_keymap_unref(k);
@@ -153,6 +173,160 @@ pub const Window = struct {
     pub fn fd(self: *Window) i32 {
         return @intCast(c.wl_display_get_fd(self.display));
     }
+
+    // ------------------------------------------------- clipboard paste ---
+
+    fn dropOffers(self: *Window) void {
+        for (&self.offers) |*slot| {
+            if (slot.*) |info| {
+                if (info.offer) |offer| c.wl_data_offer_destroy(offer);
+                self.alloc.destroy(info);
+                slot.* = null;
+            }
+        }
+        self.clipboard_offer = null;
+        self.clipboard_info = null;
+    }
+
+    fn ensureDataDevice(self: *Window) void {
+        if (self.data_device != null) return;
+        if (self.data_device_manager == null or self.seat == null) return;
+        self.data_device = @ptrCast(@alignCast(c.wl_data_device_manager_get_data_device(self.data_device_manager, self.seat)));
+        if (self.data_device != null) {
+            _ = c.wl_data_device_add_listener(self.data_device, &data_device_listener, self);
+        }
+    }
+
+    fn readClipboardNow(self: *Window) void {
+        const offer = self.clipboard_offer orelse return;
+        const info = self.clipboard_info;
+        const mime: [*:0]const u8 = if (info != null and info.?.has_utf8)
+            "text/plain;charset=utf-8"
+        else if (info != null and info.?.has_text)
+            "text/plain"
+        else
+            "text/plain;charset=utf-8";
+        var fds: [2]c_int = undefined;
+        if (pipe(&fds) != 0) return;
+        const fd_read = fds[0];
+        const fd_write = fds[1];
+        c.wl_data_offer_receive(offer, mime, fd_write);
+        _ = c.wl_display_flush(self.display);
+        _ = close(fd_write);
+        var buf: [4096]u8 = undefined;
+        var total: usize = 0;
+        while (total < self.input.text_buf.len) {
+            var pfd = [_]std.posix.pollfd{.{ .fd = fd_read, .events = std.posix.POLL.IN, .revents = 0 }};
+            const pr = std.posix.poll(&pfd, 400) catch break;
+            if (pr <= 0) break;
+            const n = std.posix.read(fd_read, buf[0..]) catch break;
+            if (n <= 0) break;
+            self.input.pushText(buf[0..n]);
+            total += n;
+        }
+        _ = close(fd_read);
+    }
+
+    fn dataOfferMime(data: ?*anyopaque, offer: ?*c.wl_data_offer, mime_type: [*c]const u8) callconv(.c) void {
+        const info: *OfferInfo = @ptrCast(@alignCast(data.?));
+        if (offer != info.offer or mime_type == null) return;
+        const mime = std.mem.span(mime_type);
+        if (std.ascii.eqlIgnoreCase(mime, "text/plain;charset=utf-8") or
+            std.ascii.eqlIgnoreCase(mime, "UTF8_STRING") or
+            std.ascii.eqlIgnoreCase(mime, "text/plain;charset=UTF-8"))
+        {
+            info.has_utf8 = true;
+        }
+        if (std.mem.startsWith(u8, mime, "text/plain") or
+            std.ascii.eqlIgnoreCase(mime, "UTF8_STRING") or
+            std.ascii.eqlIgnoreCase(mime, "STRING"))
+        {
+            info.has_text = true;
+        }
+    }
+
+    fn dataOfferNoopU32(_: ?*anyopaque, _: ?*c.wl_data_offer, _: u32) callconv(.c) void {}
+
+    fn dataDeviceDataOffer(data: ?*anyopaque, _: ?*c.wl_data_device, id: ?*c.wl_data_offer) callconv(.c) void {
+        const self: *Window = @ptrCast(@alignCast(data.?));
+        const offer = id orelse return;
+        var slot: ?*?*OfferInfo = null;
+        for (&self.offers) |*candidate| {
+            if (candidate.* == null) {
+                slot = candidate;
+                break;
+            }
+        }
+        const target = slot orelse {
+            c.wl_data_offer_destroy(offer);
+            return;
+        };
+        const info = self.alloc.create(OfferInfo) catch {
+            c.wl_data_offer_destroy(offer);
+            return;
+        };
+        info.* = .{ .window = self, .offer = offer };
+        _ = c.wl_data_offer_add_listener(offer, &data_offer_listener, info);
+        target.* = info;
+    }
+
+    fn dataDeviceSelection(data: ?*anyopaque, _: ?*c.wl_data_device, id: ?*c.wl_data_offer) callconv(.c) void {
+        const self: *Window = @ptrCast(@alignCast(data.?));
+        const offer = id orelse {
+            self.dropOffers();
+            return;
+        };
+        var matched: ?*OfferInfo = null;
+        for (self.offers) |maybe| {
+            if (maybe) |info| {
+                if (info.offer == offer) {
+                    matched = info;
+                    break;
+                }
+            }
+        }
+        if (matched == null) {
+            // Defensive: a selection event normally follows data_offer, but
+            // create the info here if it did not.
+            var target: ?*?*OfferInfo = null;
+            for (&self.offers) |*slot| {
+                if (slot.* == null) {
+                    target = slot;
+                    break;
+                }
+            }
+            const slot = target orelse {
+                c.wl_data_offer_destroy(offer);
+                return;
+            };
+            const info = self.alloc.create(OfferInfo) catch {
+                c.wl_data_offer_destroy(offer);
+                return;
+            };
+            info.* = .{ .window = self, .offer = offer, .has_utf8 = true, .has_text = true };
+            _ = c.wl_data_offer_add_listener(offer, &data_offer_listener, info);
+            slot.* = info;
+            matched = info;
+        }
+        // destroy every other offer (old selection and ignored DnD offers)
+        for (&self.offers) |*slot| {
+            if (slot.*) |info| {
+                if (info != matched.?) {
+                    if (info.offer) |other| c.wl_data_offer_destroy(other);
+                    self.alloc.destroy(info);
+                    slot.* = null;
+                }
+            }
+        }
+        matched.?.is_selection = true;
+        self.clipboard_offer = offer;
+        self.clipboard_info = matched;
+    }
+
+    fn dataDeviceNoopEnter(_: ?*anyopaque, _: ?*c.wl_data_device, _: u32, _: ?*c.wl_surface, _: c.wl_fixed_t, _: c.wl_fixed_t, _: ?*c.wl_data_offer) callconv(.c) void {}
+    fn dataDeviceNoopLeave(_: ?*anyopaque, _: ?*c.wl_data_device) callconv(.c) void {}
+    fn dataDeviceNoopMotion(_: ?*anyopaque, _: ?*c.wl_data_device, _: u32, _: c.wl_fixed_t, _: c.wl_fixed_t) callconv(.c) void {}
+    fn dataDeviceNoopDrop(_: ?*anyopaque, _: ?*c.wl_data_device) callconv(.c) void {}
 
     pub fn consumeKeys(self: *Window) void {
         self.input.key_escape = false;
@@ -304,6 +478,8 @@ pub const Window = struct {
         } else if (std.mem.eql(u8, iname, "wl_seat")) {
             self.seat = @ptrCast(@alignCast(c.wl_registry_bind(reg, name, &c.wl_seat_interface, @min(version, 7))));
             _ = c.wl_seat_add_listener(self.seat, &seat_listener, self);
+        } else if (std.mem.eql(u8, iname, "wl_data_device_manager")) {
+            self.data_device_manager = @ptrCast(@alignCast(c.wl_registry_bind(reg, name, &c.wl_data_device_manager_interface, @min(version, 3))));
         }
     }
 
@@ -383,6 +559,7 @@ pub const Window = struct {
 
     fn seatCaps(data: ?*anyopaque, seat: ?*c.wl_seat, caps: u32) callconv(.c) void {
         const self: *Window = @ptrCast(@alignCast(data.?));
+        self.ensureDataDevice();
         if (caps & c.WL_SEAT_CAPABILITY_POINTER != 0 and self.pointer == null) {
             self.pointer = c.wl_seat_get_pointer(seat);
             _ = c.wl_pointer_add_listener(self.pointer, &pointer_listener, self);
@@ -467,6 +644,10 @@ pub const Window = struct {
 
     fn pointerButton(data: ?*anyopaque, _: ?*c.wl_pointer, serial: u32, time: u32, button: u32, state: u32) callconv(.c) void {
         const self: *Window = @ptrCast(@alignCast(data.?));
+        if (button == 0x112) { // BTN_MIDDLE — middle-click paste
+            if (state == c.WL_POINTER_BUTTON_STATE_PRESSED) self.readClipboardNow();
+            return;
+        }
         if (button != 0x110) return; // left button only, like the X11 path
         if (state == c.WL_POINTER_BUTTON_STATE_PRESSED) {
             const x: f64 = self.input.mouse_x;
@@ -632,7 +813,14 @@ pub const Window = struct {
             XK_q => {
                 if (pressed and (self.super_held or self.ctrl_held)) self.input.key_quit = true;
             },
+            XK_v, XK_V => {
+                if (pressed and self.ctrl_held) self.readClipboardNow();
+            },
+            XK_Insert => {
+                if (pressed and self.shift_held) self.readClipboardNow();
+            },
             0xffe3, 0xffe4 => self.ctrl_held = pressed, // Control_L/R
+            0xffe1, 0xffe2 => self.shift_held = pressed, // Shift_L/R
             0xffeb, 0xffec => self.super_held = pressed, // Super_L/R
             else => {
                 if (pressed and !self.ctrl_held and !self.super_held) {
@@ -653,6 +841,7 @@ pub const Window = struct {
             const mods = c.xkb_state_serialize_mods(st, c.XKB_STATE_MODS_DEPRESSED);
             self.super_held = mods & (1 << 7) != 0 or mods & (1 << 6) != 0;
             self.ctrl_held = mods & (1 << 2) != 0;
+            self.shift_held = mods & (1 << 0) != 0;
         }
     }
 
@@ -715,4 +904,17 @@ const keyboard_listener = c.wl_keyboard_listener{
     .key = &Window.keyboardKey,
     .modifiers = &Window.keyboardModifiers,
     .repeat_info = &Window.keyboardRepeat,
+};
+const data_offer_listener = c.wl_data_offer_listener{
+    .offer = &Window.dataOfferMime,
+    .source_actions = &Window.dataOfferNoopU32,
+    .action = &Window.dataOfferNoopU32,
+};
+const data_device_listener = c.wl_data_device_listener{
+    .data_offer = &Window.dataDeviceDataOffer,
+    .enter = &Window.dataDeviceNoopEnter,
+    .leave = &Window.dataDeviceNoopLeave,
+    .motion = &Window.dataDeviceNoopMotion,
+    .drop = &Window.dataDeviceNoopDrop,
+    .selection = &Window.dataDeviceSelection,
 };

@@ -69,7 +69,8 @@ pub fn dotnetSdkPath(t: *Task, rc: *const RunCtx) ?[]const u8 {
 }
 
 /// Python check_dotnet_sdk's package-manager fallback (dnf / pacman / dpkg /
-/// zypper), accepting packages with major >= 8 just like the original.
+/// zypper). The newest main commit makes .NET 10 the minimum SDK (Fedora 45
+/// dropped dotnet-sdk-8.0; the patcher targets net10.0).
 fn packageSdkInstalled(t: *Task, rc: *const RunCtx) bool {
     _ = rc;
     const d = distro_mod.detect(t.alloc, t.io) catch return false;
@@ -102,7 +103,7 @@ fn packageSdkInstalled(t: *Task, rc: *const RunCtx) bool {
         var e = j;
         while (e < lower_buf.len and lower_buf[e] >= '0' and lower_buf[e] <= '9') : (e += 1) {}
         const major = std.fmt.parseInt(u32, lower_buf[j..e], 10) catch continue;
-        if (major >= 8) return true;
+        if (major >= 10) return true;
     }
     return false;
 }

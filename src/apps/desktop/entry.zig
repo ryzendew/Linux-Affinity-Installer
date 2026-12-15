@@ -11,6 +11,7 @@ const winmeta = @import("../winmeta.zig");
 const log = @import("../../core/applog.zig");
 const snapshot_mod = @import("../snapshot.zig");
 const snapshot = snapshot_mod;
+const launch_env = @import("../launch_env.zig");
 const assets = @import("assets.zig");
 const pins = @import("../../platform/pins.zig");
 const AppInfo = assets.AppInfo;
@@ -690,7 +691,11 @@ pub fn injectCallbackStep(t: *Task, ctx: ?*const anyopaque) anyerror!void {
 
     var wbuf: [std.fs.max_path_bytes]u8 = undefined;
     const wine_bin = winetricks.prefixWinePath(rc, &wbuf) orelse return error.NoWine;
-    var env = try winetricks.buildEnvMap(t.alloc, rc, wine_bin);
+    // The launch environment, not winetricks': its mscoree= and mshtml=
+    // overrides keep .NET from loading, so this second Affinity exits (code
+    // 53) without handing the link to the running one (#243).
+    const app_dir = std.fs.path.dirname(exe) orelse "";
+    var env = try launch_env.affinityLaunchBaseEnv(t, rc, app_dir, wine_bin, null);
     defer env.deinit();
     const win_exe = "C:\\Program Files\\Affinity\\Affinity\\Affinity.exe";
     t.logLineFmt("   handing a {d}-character callback URL to Affinity…", .{url.len});
