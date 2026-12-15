@@ -1,21 +1,24 @@
 name: Linux release
 
-# Manual-only, like Event-Horizon-cafe's linux-packages workflow: nothing runs
-# unless you trigger it from the Actions tab (workflow_dispatch). Run once with
-# release=false for a plain build+test+package, or with release=true to publish
-# a GitHub Release for the version in src/version.zig (currently 0.1.0-beta).
+# Runs on pushes to the beta branch and on manual workflow_dispatch. The
+# build job tests and packages the AppImage; the release job publishes it as a
+# GitHub Release for the version in src/version.zig (currently 0.1.0-beta).
+# Manual runs can set release=false for a plain build+test+package.
 #
 # The release contains the single-file AppImage (all non-core UI libraries
 # bundled inside):
 #   AffinityOnLinux-<version>-x86_64.AppImage      versioned release AppImage
 #   AffinityOnLinux-x86_64.AppImage                stable alias for bootstrap "latest"
 on:
+  push:
+    branches:
+      - New-Installer-Beta
   workflow_dispatch:
     inputs:
       release:
         description: 'Publish GitHub release using version from src/version.zig'
         required: false
-        default: false
+        default: true
         type: boolean
 
 permissions:
@@ -84,7 +87,7 @@ jobs:
     name: publish GitHub Release
     runs-on: ubuntu-24.04
     needs: build
-    if: github.event_name == 'workflow_dispatch' && inputs.release
+    if: github.event_name == 'push' || inputs.release
     permissions:
       contents: write
     steps:
@@ -106,11 +109,15 @@ jobs:
           echo "TAG=$TAG" >> "$GITHUB_ENV"
           echo "ARCH=$(uname -m)" >> "$GITHUB_ENV"
           echo "Release $TAG (version $VERSION)"
-          if [ "${GITHUB_EVENT_NAME:-}" = "workflow_dispatch" ]; then
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            echo "Tag $TAG already exists, reusing it."
+          else
             git config user.name "github-actions[bot]"
             git config user.email "github-actions[bot]@users.noreply.github.com"
             if git ls-remote --tags origin | grep -q "refs/tags/${TAG}$"; then
-              echo "Tag $TAG already exists, reusing it."
+              echo "Tag $TAG already exists, moving it to this build."
+              git tag -f "$TAG" "$GITHUB_SHA"
+              git push --force origin "$TAG"
             else
               git tag "$TAG" "$GITHUB_SHA"
               git push origin "$TAG"
@@ -138,4 +145,5 @@ jobs:
           files: |
             dist/AffinityOnLinux-*.AppImage
           fail_on_unmatched_files: true
+          overwrite_files: true
           generate_release_notes: true

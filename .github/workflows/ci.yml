@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
-      - name: Install build dependencies
+      - name: Install build and packaging dependencies
         run: |
           set -euo pipefail
           sudo apt-get update
@@ -18,7 +18,8 @@ jobs:
             build-essential pkg-config \
             libcairo2-dev libpango1.0-dev librsvg2-dev \
             libx11-dev libwayland-dev libxkbcommon-dev libfontconfig1-dev \
-            libgdk-pixbuf-2.0-dev
+            libgdk-pixbuf-2.0-dev \
+            squashfs-tools
       - name: Set up Zig
         uses: mlugg/setup-zig@v2
         with:
@@ -28,3 +29,30 @@ jobs:
         run: zig build -Drelease=true
       - name: Test
         run: zig build test
+      - name: Install AppImage tooling
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/appimagetool.AppImage \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x /tmp/appimagetool.AppImage
+          (cd /tmp && /tmp/appimagetool.AppImage --appimage-extract >/dev/null)
+          sudo tee /usr/local/bin/appimagetool >/dev/null <<'WRAPPER'
+          #!/bin/sh
+          exec /tmp/squashfs-root/AppRun "$@"
+          WRAPPER
+          sudo chmod +x /usr/local/bin/appimagetool
+          appimagetool --version
+      - name: Build AppImage
+        env:
+          AOL_CPU: x86_64_v2
+        run: |
+          set -euo pipefail
+          ./packaging/build-release.sh
+          ls -lh zig-out/release
+      - name: Upload AppImage artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppImage
+          path: |
+            zig-out/release/*.AppImage
+          if-no-files-found: error
