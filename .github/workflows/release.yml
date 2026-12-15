@@ -5,10 +5,10 @@ name: Linux release
 # release=false for a plain build+test+package, or with release=true to publish
 # a GitHub Release for the version in src/version.zig (currently 0.1.0-beta).
 #
-# The release contains:
-#   aol-<version>-x86_64.tar.gz                    portable tarball (bootstrap layout)
-#   aol-x86_64.tar.gz                              stable alias for bootstrap "latest"
-#   AffinityOnLinux-<version>-x86_64.AppImage      single-file AppImage
+# The release contains the single-file AppImage (all non-core UI libraries
+# bundled inside):
+#   AffinityOnLinux-<version>-x86_64.AppImage      versioned release AppImage
+#   AffinityOnLinux-x86_64.AppImage                stable alias for bootstrap "latest"
 on:
   workflow_dispatch:
     inputs:
@@ -26,7 +26,10 @@ env:
 
 jobs:
   build:
-    name: build + test + package (Ubuntu 24.04)
+    name: build + test + AppImage (Ubuntu 24.04)
+    # Ubuntu 24.04 is the minimum supported distribution; building there
+    # keeps the glibc baseline aligned with it while the AppImage bundles the
+    # other shared libraries for portability across supported distros.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -74,7 +77,6 @@ jobs:
         with:
           name: release
           path: |
-            zig-out/release/*.tar.gz
             zig-out/release/*.AppImage
           if-no-files-found: error
 
@@ -122,9 +124,8 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          test -f "aol-${VERSION}-${ARCH}.tar.gz"
           test -f "AffinityOnLinux-${VERSION}-${ARCH}.AppImage"
-          cp "aol-${VERSION}-${ARCH}.tar.gz" "aol-${ARCH}.tar.gz"
+          cp "AffinityOnLinux-${VERSION}-${ARCH}.AppImage" "AffinityOnLinux-${ARCH}.AppImage"
           ls -lh
       - name: Publish release
         uses: softprops/action-gh-release@v3
@@ -135,7 +136,6 @@ jobs:
           prerelease: false
           make_latest: true
           files: |
-            dist/aol-*
-            dist/AffinityOnLinux-*
+            dist/AffinityOnLinux-*.AppImage
           fail_on_unmatched_files: true
           generate_release_notes: true
