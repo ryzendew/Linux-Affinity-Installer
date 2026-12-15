@@ -573,6 +573,8 @@ pub fn openDialog(app: anytype, title: []const u8, form: *const Form) void {
         app.dlg_text_lens = @splat(0);
         app.dlg_sliders = @splat(96);
         app.dlg_focus_text = -1;
+        app.dlg_scroll = 0;
+        app.dlg_scroll_max = 0;
         // A new dialog starts with fresh pending values; stale values from an
         // earlier Custom Install / kept-file run must not leak into the next task.
         app.pending_name = "";
@@ -660,6 +662,7 @@ pub fn openDialog(app: anytype, title: []const u8, form: *const Form) void {
                 break;
             }
         }
+        app.resetCaretBlink();
     }
 
 pub fn findForm(app: anytype, action: []const u8) ?*const Form {

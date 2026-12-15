@@ -72,12 +72,20 @@ pub fn processInput(app: anytype, input: *const x11.Input) bool {
                     app.submitPrompt(ans);
                 }
             } else {
-                if (input.key_backspace) app.prompt_input_len -|= 1;
+                var edited = false;
+                if (input.key_backspace) {
+                    app.prompt_input_len -|= 1;
+                    edited = true;
+                }
                 if (input.text_len > 0 and app.prompt_input_len < app.prompt_input.len) {
                     const n = @min(input.text_len, app.prompt_input.len - app.prompt_input_len);
-                    @memcpy(app.prompt_input[app.prompt_input_len..][0..n], input.text_buf[0..n]);
-                    app.prompt_input_len += n;
+                    if (n > 0) {
+                        @memcpy(app.prompt_input[app.prompt_input_len..][0..n], input.text_buf[0..n]);
+                        app.prompt_input_len += n;
+                        edited = true;
+                    }
                 }
+                if (edited) app.resetCaretBlink();
                 if (input.key_enter) app.submitPrompt(app.prompt_input[0..app.prompt_input_len]);
             }
         } else if (input.key_escape and app.dlg_form != null) {
@@ -87,22 +95,32 @@ pub fn processInput(app: anytype, input: *const x11.Input) bool {
         } else if (app.dlg_form != null and app.dlg_focus_text >= 0) {
             const ti: usize = @intCast(app.dlg_focus_text);
             if (ti < app.dlg_texts.len) {
+                var edited = false;
                 if (input.key_backspace and app.dlg_text_lens[ti] > 0) {
                     app.dlg_text_lens[ti] -= 1;
                     while (app.dlg_text_lens[ti] > 0 and (app.dlg_texts[ti][app.dlg_text_lens[ti]] & 0xc0) == 0x80) app.dlg_text_lens[ti] -= 1;
+                    edited = true;
                 }
                 if (input.text_len > 0 and app.dlg_text_lens[ti] < app.dlg_texts[ti].len) {
                     const n = @min(input.text_len, app.dlg_texts[ti].len - app.dlg_text_lens[ti]);
-                    @memcpy(app.dlg_texts[ti][app.dlg_text_lens[ti]..][0..n], input.text_buf[0..n]);
-                    app.dlg_text_lens[ti] += n;
+                    if (n > 0) {
+                        @memcpy(app.dlg_texts[ti][app.dlg_text_lens[ti]..][0..n], input.text_buf[0..n]);
+                        app.dlg_text_lens[ti] += n;
+                        edited = true;
+                    }
                 }
+                if (edited) app.resetCaretBlink();
                 if (std.mem.eql(u8, app.dlg_form.?.action, "New Install")) app.refreshNewInstallInfo();
                 if (input.key_enter) activate(app, ID_DLG_OK);
             }
             changed = true;
         }
         if (input.wheel != 0) {
-            if (app.inRect(app.log_rect[0], app.log_rect[1], app.log_rect[2], app.log_rect[3])) {
+            if (app.dlg_form != null) {
+                // tall modal: wheel scrolls the dialog body (positive = up)
+                const step: f64 = 48.0;
+                app.dlg_scroll = std.math.clamp(app.dlg_scroll - @as(f64, @floatCast(input.wheel)) * step, 0, app.dlg_scroll_max);
+            } else if (app.inRect(app.log_rect[0], app.log_rect[1], app.log_rect[2], app.log_rect[3])) {
                 // over the log pane: read back into history; at 0 it follows
                 // the tail again
                 const step: usize = 3;
@@ -111,7 +129,7 @@ pub fn processInput(app: anytype, input: *const x11.Input) bool {
                 } else {
                     app.log_scroll -|= step;
                 }
-            } else if (app.dlg_form == null) {
+            } else if (!app.prompt_active) {
                 // over the page: scroll the card content (positive wheel = up)
                 const pi = @intFromEnum(app.page);
                 app.scroll[pi] = @max(0, app.scroll[pi] - input.wheel * 64.0);
@@ -162,6 +180,7 @@ pub fn activate(app: anytype, id: u32) void {
                 }
             }
             app.dlg_focus_text = @intCast(id - ID_DLG_TEXT0);
+            app.resetCaretBlink();
             return;
         }
         if (id >= ID_PROMPT0 and id < ID_PROMPT0 + 4) {

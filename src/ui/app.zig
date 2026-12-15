@@ -208,6 +208,12 @@ pub const App = struct {
     dlg_slider_w: [8]f64 = @splat(0),
     /// Which text/file element currently has keyboard focus (-1 = none).
     dlg_focus_text: i32 = -1,
+    /// Vertical scroll offset for tall dialogs + the last measured maximum.
+    dlg_scroll: f64 = 0,
+    dlg_scroll_max: f64 = 0,
+    /// Blinking text caret state (shared by dialog fields and engine prompts).
+    caret_blink_on: bool = true,
+    caret_blink_start_ns: i64 = 0,
     /// Dialog text values handed to the next task (name / installer file).
     pending_name: []const u8 = "",
     pending_file: []const u8 = "",
@@ -451,9 +457,32 @@ pub const App = struct {
         if (self.surf) |s| _ = cairo.cairo_surface_flush(s);
     }
 
-    /// True while a task runs (drives poll timeouts).
+    fn nowNs(self: *App) i64 {
+        return @intCast(std.Io.Timestamp.now(self.io, .awake).nanoseconds);
+    }
+
+    /// True when a text input in a modal is focused and should blink.
+    pub fn caretBlinkActive(self: *const App) bool {
+        if (self.prompt_active) {
+            return self.prompt_kind == .text or self.prompt_kind == .password;
+        }
+        const form = self.dlg_form orelse return false;
+        if (self.dlg_focus_text < 0) return false;
+        const fi: usize = @intCast(self.dlg_focus_text);
+        if (fi >= form.elems.len) return false;
+        const kind = form.elems[fi].kind;
+        return kind == .text or kind == .file;
+    }
+
+    /// Make the caret visible again after typing, clicking or focusing a field.
+    pub fn resetCaretBlink(self: *App) void {
+        self.caret_blink_start_ns = self.nowNs();
+        self.caret_blink_on = true;
+    }
+
+    /// True while a task runs or a text caret needs blinking (drives poll timeouts).
     pub fn needsTicks(self: *App) bool {
-        return self.run_active;
+        return self.run_active or self.caretBlinkActive();
     }
 
     /// Poll the engine for a pending prompt request and make it the modal.
@@ -476,6 +505,7 @@ pub const App = struct {
         self.prompt_sel = if (p.default < p.n_choices) p.default else 0;
         self.prompt_input_len = 0;
         self.prompt_active = true;
+        self.resetCaretBlink();
     }
 
     pub fn submitPrompt(self: *App, answer: []const u8) void {
@@ -492,6 +522,16 @@ pub const App = struct {
     /// Consume the running task's progress + log lines into UI state.
     pub fn tick(self: *App, dt_s: f32) void {
         _ = dt_s;
+        if (self.caretBlinkActive()) {
+            const now = self.nowNs();
+            if (self.caret_blink_start_ns == 0) self.caret_blink_start_ns = now;
+            const period_ns: i64 = 530 * std.time.ns_per_ms;
+            const elapsed = @max(@as(i64, 0), now - self.caret_blink_start_ns);
+            self.caret_blink_on = @mod(@divFloor(elapsed, period_ns), 2) == 0;
+        } else {
+            self.caret_blink_on = true;
+            self.caret_blink_start_ns = 0;
+        }
         const t = self.task orelse return;
         self.pollPrompt(t);
         var dst: [2048]u8 = undefined;

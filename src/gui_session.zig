@@ -110,15 +110,17 @@ pub fn guiSession(alloc: std.mem.Allocator, io: std.Io, environ: std.process.Env
     while (!win.input.closed and !app.quit) {
         // event-driven: block until X has something (or a tick while animating)
         if (!dirty and !win.input.mouse_down) {
-            const timeout: i32 = if (app.needsTicks()) 60 else -1;
+            const timeout: i32 = if (app.caretBlinkActive()) 16 else if (app.needsTicks()) 60 else -1;
             var fds = [_]std.posix.pollfd{.{ .fd = win.fd(), .events = std.posix.POLL.IN, .revents = 0 }};
             _ = std.posix.poll(&fds, timeout) catch 0;
             if (app.needsTicks()) {
                 const now0 = std.Io.Timestamp.now(io, .awake);
                 const dt = last_tick.durationTo(now0);
                 last_tick = now0;
+                const was_running = app.run_active;
+                const was_caret = app.caret_blink_on;
                 app.tick(@as(f32, @floatFromInt(dt.nanoseconds)) / std.time.ns_per_s);
-                dirty = true;
+                if (was_running or was_caret != app.caret_blink_on) dirty = true;
             }
         }
         win.pump();

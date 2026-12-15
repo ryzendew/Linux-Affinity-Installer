@@ -25,6 +25,12 @@ const XK_Return: u32 = 0xff0d;
 const XK_KP_Enter: u32 = 0xff8d;
 const XK_Insert: u32 = 0xff63;
 
+fn monotonicMs() i64 {
+    var ts: std.posix.timespec = undefined;
+    if (std.c.clock_gettime(.MONOTONIC, &ts) != 0) return 0;
+    return @as(i64, @intCast(ts.sec)) * 1000 + @divTrunc(@as(i64, @intCast(ts.nsec)), std.time.ns_per_ms);
+}
+
 const ShmBuf = struct {
     buf: ?*c.wl_buffer = null,
     released: bool = true,
@@ -74,6 +80,12 @@ pub const Window = struct {
     super_held: bool = false,
     ctrl_held: bool = false,
     shift_held: bool = false,
+    // Client-side key repeat (Wayland compositors do not send repeated
+    // key events; they advertise rate in keys/sec and delay in ms).
+    repeat_rate: i32 = 25,
+    repeat_delay_ms: i32 = 600,
+    repeat_key: ?u32 = null,
+    repeat_next_ms: i64 = 0,
     frames: u64 = 0,
     // pending xdg configure
     ack_serial: u32 = 0,
@@ -461,6 +473,7 @@ pub const Window = struct {
                 self.restore_h = @floatFromInt(h);
             }
         }
+        self.repeatTick();
     }
 
     // --------------------------------------------------- listeners ------
@@ -759,6 +772,40 @@ pub const Window = struct {
         _ = direction;
     }
 
+    fn startKeyRepeat(self: *Window, key: u32) void {
+        if (self.repeat_rate <= 0) {
+            self.repeat_key = null;
+            return;
+        }
+        self.repeat_key = key;
+        self.repeat_next_ms = monotonicMs() + @max(@as(i64, 0), @as(i64, self.repeat_delay_ms));
+    }
+
+    fn repeatTick(self: *Window) void {
+        const key = self.repeat_key orelse return;
+        const st = self.xkb_state orelse {
+            self.repeat_key = null;
+            return;
+        };
+        if (self.repeat_rate <= 0) {
+            self.repeat_key = null;
+            return;
+        }
+        const now = monotonicMs();
+        if (now < self.repeat_next_ms) return;
+        const interval: i64 = @max(1, @divTrunc(1000, @as(i64, self.repeat_rate)));
+        self.repeat_next_ms = now + interval;
+        const sym = c.xkb_state_key_get_one_sym(st, key + 8);
+        if (sym == XK_BackSpace) {
+            self.input.key_backspace = true;
+            return;
+        }
+        if (self.ctrl_held or self.super_held) return;
+        var ubuf: [32]u8 = undefined;
+        const n = c.xkb_state_key_get_utf8(st, key + 8, &ubuf, ubuf.len);
+        if (n > 0) self.input.pushText(ubuf[0..@intCast(n)]);
+    }
+
     fn keyboardKeymap(data: ?*anyopaque, _: ?*c.wl_keyboard, format: u32, keymap_fd: i32, size: u32) callconv(.c) void {
         const self: *Window = @ptrCast(@alignCast(data.?));
         if (format != c.WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 or self.xkb_ctx == null or size == 0) {
@@ -792,41 +839,85 @@ pub const Window = struct {
         self.xkb_state = if (self.xkb_keymap) |k| c.xkb_state_new(k) else null;
     }
 
-    fn keyboardEnter(_: ?*anyopaque, _: ?*c.wl_keyboard, _: u32, _: ?*c.wl_surface, _: [*c]c.wl_array) callconv(.c) void {}
-    fn keyboardLeave(_: ?*anyopaque, _: ?*c.wl_keyboard, _: u32, _: ?*c.wl_surface) callconv(.c) void {}
+    fn keyboardEnter(data: ?*anyopaque, _: ?*c.wl_keyboard, _: u32, _: ?*c.wl_surface, _: [*c]c.wl_array) callconv(.c) void {
+        const self: *Window = @ptrCast(@alignCast(data.?));
+        self.repeat_key = null;
+    }
+
+    fn keyboardLeave(data: ?*anyopaque, _: ?*c.wl_keyboard, _: u32, _: ?*c.wl_surface) callconv(.c) void {
+        const self: *Window = @ptrCast(@alignCast(data.?));
+        self.repeat_key = null;
+    }
 
     fn keyboardKey(data: ?*anyopaque, _: ?*c.wl_keyboard, _: u32, _: u32, key: u32, state: u32) callconv(.c) void {
         const self: *Window = @ptrCast(@alignCast(data.?));
         if (self.xkb_state == null) return;
         const pressed = state == c.WL_KEYBOARD_KEY_STATE_PRESSED;
+        if (!pressed) {
+            if (self.repeat_key) |rk| {
+                if (rk == key) self.repeat_key = null;
+            }
+        }
         const sym = c.xkb_state_key_get_one_sym(self.xkb_state, key + 8);
         switch (sym) {
             XK_Escape => if (pressed) {
                 self.input.key_escape = true;
+                self.repeat_key = null;
             },
             XK_BackSpace => if (pressed) {
                 self.input.key_backspace = true;
+                self.startKeyRepeat(key);
             },
             XK_Return, XK_KP_Enter => if (pressed) {
                 self.input.key_enter = true;
+                self.repeat_key = null;
             },
             XK_q => {
                 if (pressed and (self.super_held or self.ctrl_held)) self.input.key_quit = true;
             },
             XK_v, XK_V => {
-                if (pressed and self.ctrl_held) self.readClipboardNow();
+                if (pressed and self.ctrl_held) {
+                    self.readClipboardNow();
+                    self.repeat_key = null;
+                }
             },
             XK_Insert => {
-                if (pressed and self.shift_held) self.readClipboardNow();
+                if (pressed and self.shift_held) {
+                    self.readClipboardNow();
+                    self.repeat_key = null;
+                }
             },
-            0xffe3, 0xffe4 => self.ctrl_held = pressed, // Control_L/R
+            0xffe3, 0xffe4 => {
+                self.ctrl_held = pressed; // Control_L/R
+                if (pressed) self.repeat_key = null;
+            },
             0xffe1, 0xffe2 => self.shift_held = pressed, // Shift_L/R
-            0xffeb, 0xffec => self.super_held = pressed, // Super_L/R
+            0xffeb, 0xffec => {
+                self.super_held = pressed; // Super_L/R
+                if (pressed) self.repeat_key = null;
+            },
             else => {
-                if (pressed and !self.ctrl_held and !self.super_held) {
-                    var ubuf: [32]u8 = undefined;
-                    const n = c.xkb_state_key_get_utf8(self.xkb_state.?, key + 8, &ubuf, ubuf.len);
-                    if (n > 0) self.input.pushText(ubuf[0..@intCast(n)]);
+                if (pressed) {
+                    if (!self.ctrl_held and !self.super_held) {
+                        var ubuf: [32]u8 = undefined;
+                        const n = c.xkb_state_key_get_utf8(self.xkb_state.?, key + 8, &ubuf, ubuf.len);
+                        if (n > 0) {
+                            const txt = ubuf[0..@intCast(n)];
+                            self.input.pushText(txt);
+                            var printable = false;
+                            for (txt) |ch| {
+                                if (ch >= 0x20 and ch != 0x7f) {
+                                    printable = true;
+                                    break;
+                                }
+                            }
+                            if (printable) self.startKeyRepeat(key) else self.repeat_key = null;
+                        } else {
+                            self.repeat_key = null;
+                        }
+                    } else {
+                        self.repeat_key = null;
+                    }
                 }
             },
         }
@@ -858,7 +949,16 @@ pub const Window = struct {
     }
 
     fn frameNone(_: ?*anyopaque, _: ?*c.wl_pointer) callconv(.c) void {}
-    fn keyboardRepeat(_: ?*anyopaque, _: ?*c.wl_keyboard, _: i32, _: i32) callconv(.c) void {}
+    fn keyboardRepeat(data: ?*anyopaque, _: ?*c.wl_keyboard, rate: i32, delay: i32) callconv(.c) void {
+        const self: *Window = @ptrCast(@alignCast(data.?));
+        self.repeat_rate = rate;
+        self.repeat_delay_ms = delay;
+        if (rate <= 0) {
+            self.repeat_key = null;
+        } else if (self.repeat_key != null) {
+            self.repeat_next_ms = monotonicMs() + @max(@as(i64, 0), @as(i64, delay));
+        }
+    }
 };
 
 const registry_listener = c.wl_registry_listener{

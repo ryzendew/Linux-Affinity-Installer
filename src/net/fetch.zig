@@ -101,8 +101,77 @@ pub const Progress = struct {
 const chunk_size = 16 * 1024;
 
 /// Download `url` to `dest` (atomically: write `dest.part`, rename on
-/// success, delete the partial file on failure).
+/// success, delete the partial file on failure). The in-process HTTP client
+/// is tried first; if the server rejects/fails it, fall back to the system
+/// `curl` (already a required dependency) so a bad HTTP response does not
+/// wedge an install.
 pub fn download(
+    alloc: std.mem.Allocator,
+    io: Io,
+    url: []const u8,
+    dest: []const u8,
+    cancel: ?*const std.atomic.Value(bool),
+    progress: ?Progress,
+) Error!void {
+    downloadHttp(alloc, io, url, dest, cancel, progress) catch |err| {
+        if (err == error.Cancelled or err == error.Timeout or err == error.OutOfMemory) return err;
+        if (cancel) |c| if (c.load(.acquire)) return error.Cancelled;
+        applog.warn("download {s} failed ({s}); falling back to curl", .{ url, @errorName(err) });
+        downloadWithCurl(alloc, io, url, dest, cancel, progress) catch |curl_err| {
+            applog.warn("download {s} curl fallback failed: {s}", .{ url, @errorName(curl_err) });
+            return err;
+        };
+        applog.info("download {s} succeeded via curl fallback", .{url});
+    };
+}
+
+fn downloadWithCurl(
+    alloc: std.mem.Allocator,
+    io: Io,
+    url: []const u8,
+    dest: []const u8,
+    cancel: ?*const std.atomic.Value(bool),
+    progress: ?Progress,
+) Error!void {
+    var name_buf: [std.fs.max_path_bytes]u8 = undefined;
+    if (dest.len + 5 > name_buf.len) return error.NameTooLong;
+    @memcpy(name_buf[0..dest.len], dest);
+    @memcpy(name_buf[dest.len..][0..5], ".part");
+    const tmp = name_buf[0 .. dest.len + 5];
+    const dir = Io.Dir.cwd();
+    dir.deleteFile(io, tmp) catch {};
+    errdefer dir.deleteFile(io, tmp) catch {};
+
+    const argv = [_][]const u8{
+        "curl", "-fL", "-sS", "--connect-timeout", "30", "--retry", "2", "--retry-delay", "1", "--retry-all-errors", "-o", tmp, url,
+    };
+    const res = std.process.run(alloc, io, .{
+        .argv = &argv,
+        .stdout_limit = .limited(1024),
+        .stderr_limit = .limited(4096),
+        .timeout = .{ .duration = .{ .raw = .fromSeconds(1800), .clock = .awake } },
+    }) catch |err| {
+        applog.warn("curl download {s} failed to run: {s}", .{ url, @errorName(err) });
+        return error.Unexpected;
+    };
+    defer alloc.free(res.stdout);
+    defer alloc.free(res.stderr);
+    if (cancel) |c| if (c.load(.acquire)) return error.Cancelled;
+    const ok = switch (res.term) {
+        .exited => |code| code == 0,
+        else => false,
+    };
+    if (!ok) {
+        const msg = std.mem.trim(u8, res.stderr, " \r\n\t");
+        applog.warn("curl download {s} failed: {s}", .{ url, if (msg.len > 0) msg[0..@min(msg.len, 512)] else "non-zero exit" });
+        return error.Unexpected;
+    }
+    const st = dir.statFile(io, tmp, .{}) catch return error.WriteFailed;
+    if (progress) |p| if (p.onBytes) |f| f(p.ctx, st.size, st.size);
+    dir.rename(tmp, dir, dest, io) catch return error.WriteFailed;
+}
+
+fn downloadHttp(
     alloc: std.mem.Allocator,
     io: Io,
     url: []const u8,
@@ -164,7 +233,23 @@ pub fn download(
     watch.last_ns.store(watchNowNs(), .release);
     watch.fd.store(reqFd(&req), .release);
     if (response.head.status != .ok) {
-        applog.warn("download {s} failed: HTTP {d}", .{ url, @intFromEnum(response.head.status) });
+        const code = @intFromEnum(response.head.status);
+        var reason_buf: [96]u8 = undefined;
+        const rsrc = response.head.reason;
+        const rn = @min(rsrc.len, reason_buf.len);
+        @memcpy(reason_buf[0..rn], rsrc[0..rn]);
+        var reader_buf: [4096]u8 = undefined;
+        var raw: [512]u8 = undefined;
+        const r = response.reader(&reader_buf);
+        const got = r.readSliceShort(&raw) catch 0;
+        var clean: [512]u8 = undefined;
+        var cn: usize = 0;
+        for (raw[0..got]) |ch| {
+            if (cn >= clean.len) break;
+            clean[cn] = if (ch == '\r' or ch == '\n' or ch == '\t') ' ' else if (ch < 0x20 or ch == 0x7f) '?' else ch;
+            cn += 1;
+        }
+        applog.warn("download {s} failed: HTTP {d} ({s}) body: {s}", .{ url, code, reason_buf[0..rn], std.mem.trim(u8, clean[0..cn], " ") });
         return error.UnexpectedStatus;
     }
     const total = response.head.content_length;
