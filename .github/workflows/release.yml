@@ -4,6 +4,8 @@ name: Linux release
 # The build job tests and packages the AppImage; the release job publishes it
 # as a GitHub prerelease for the version in src/version.zig (currently 0.1.1).
 # Run with release=false for a plain build+test+package without publishing.
+# The ref input lets a workflow kept on main build and test a PR branch
+# without merging the PR first.
 #
 # The release contains the single-file AppImage (all non-core UI libraries
 # bundled inside):
@@ -12,6 +14,11 @@ name: Linux release
 on:
   workflow_dispatch:
     inputs:
+      ref:
+        description: 'Git ref (branch, tag, or commit) to build and release'
+        required: false
+        default: 'New-Installer-Beta'
+        type: string
       release:
         description: 'Publish GitHub release using version from src/version.zig'
         required: false
@@ -33,6 +40,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.ref_name }}
       - name: Install build and packaging dependencies
         run: |
           set -euo pipefail
@@ -90,6 +99,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ inputs.ref || github.ref_name }}
           fetch-depth: 0
       - name: Resolve version and ensure tag
         run: |
@@ -106,6 +116,8 @@ jobs:
           echo "TAG=$TAG" >> "$GITHUB_ENV"
           echo "ARCH=$(uname -m)" >> "$GITHUB_ENV"
           echo "Release $TAG (version $VERSION)"
+          BUILD_SHA="$(git rev-parse HEAD)"
+          echo "BUILD_SHA=$BUILD_SHA" >> "$GITHUB_ENV"
           if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
             echo "Tag $TAG already exists, reusing it."
           else
@@ -113,10 +125,10 @@ jobs:
             git config user.email "github-actions[bot]@users.noreply.github.com"
             if git ls-remote --tags origin | grep -q "refs/tags/${TAG}$"; then
               echo "Tag $TAG already exists, moving it to this build."
-              git tag -f "$TAG" "$GITHUB_SHA"
+              git tag -f "$TAG" "$BUILD_SHA"
               git push --force origin "$TAG"
             else
-              git tag "$TAG" "$GITHUB_SHA"
+              git tag "$TAG" "$BUILD_SHA"
               git push origin "$TAG"
             fi
           fi
