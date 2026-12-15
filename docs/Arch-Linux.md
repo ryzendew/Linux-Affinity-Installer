@@ -1,6 +1,6 @@
 # Arch Linux
 
-This guide covers **Arch Linux, Artix, CachyOS, EndeavourOS, and XeroLinux**.
+This guide covers **Arch Linux, Artix, CachyOS, EndeavourOS, Omarchy, and XeroLinux**.
 
 The packages below are the system dependencies the Affinity installer needs. The installer can install them automatically, but these commands let you install them yourself, or recover if the automatic install fails.
 

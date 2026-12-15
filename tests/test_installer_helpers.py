@@ -19,6 +19,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from unittest.mock import Mock, mock_open
 
 import pytest
 
@@ -671,9 +672,39 @@ def _sudo_harness(ali, can_sudo, distro="arch"):
     StandIn.distro = distro
     for name in ("get_sudo_password", "account_can_sudo", "admin_install_command",
                  "explain_admin_needed", "_distro_install_commands",
-                 "opencl_advice", "opencl_family"):
+                 "opencl_advice", "opencl_family", "format_distro_name",
+                 "detect_distro", "install_dependencies"):
         setattr(StandIn, name, inspect.getattr_static(ali.AffinityInstallerGUI, name))
     return StandIn(), shown, logged
+
+
+@pytest.mark.parametrize("release, expected", [
+    ("ID=arch\n", "arch"),
+    ('ID="omarchy"\nID_LIKE=arch\n', "arch"),
+    ("ID=other\nID_LIKE=arch\n", "other"),
+    ("ID=pika\n", "pikaos"),
+])
+def test_distro_aliases_for_bootstrap_and_gui(ali, monkeypatch, release, expected):
+    monkeypatch.setattr(ali, "open", mock_open(read_data=release), raising=False)
+    h, _, _ = _sudo_harness(ali, can_sudo=False, distro=None)
+    assert ali.detect_distro_for_install() == expected
+    assert h.detect_distro()
+    assert h.distro == expected
+
+
+def test_omarchy_installs_the_arch_dependencies(ali, monkeypatch):
+    release = 'ID=omarchy\nID_LIKE=arch\nVERSION_ID="4.6.1"\n'
+    monkeypatch.setattr(ali, "open", mock_open(read_data=release), raising=False)
+    h, _, logged = _sudo_harness(ali, can_sudo=True, distro=None)
+    h.update_progress = h.update_progress_text = Mock()
+    h.run_command = Mock(return_value=(True, "", ""))
+
+    assert h.detect_distro()
+    assert h.install_dependencies(), logged
+    h.run_command.assert_called_once_with(h._distro_install_commands()["arch"])
+    assert h.admin_install_command().startswith("sudo pacman -S ")
+    assert h.format_distro_name() == "Omarchy"
+    assert h.distro_version == "4.6.1"
 
 
 def test_an_account_without_sudo_is_not_asked_for_a_password(ali):
