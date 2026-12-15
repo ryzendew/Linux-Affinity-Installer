@@ -532,7 +532,7 @@ WINE_11_18_SHA256 = "c325bf804407abcf8070d02066b5be00680b0339e796a6583b4a1d2dae9
 # The same patch set on Wine 11.19, no longer offered but still installable.
 WINE_11_19_SHA256 = "637a0ec5ed8f225dd96c30796f9227f6f5a68ccc8e394a549391be7a6e9a626e"
 
-# The same patch set on Wine 11.20, offered as the fallback.
+# The same patch set on Wine 11.20, still installable but no longer offered.
 WINE_11_20_SHA256 = "e582d4897781dcb5a4631c81c82b54205b294eb66f74eb17c07e39b3d3fd5675"
 
 # Wine 11.21 with the full Affinity patch set, the default, pinned by content:
@@ -541,6 +541,14 @@ WINE_11_20_SHA256 = "e582d4897781dcb5a4631c81c82b54205b294eb66f74eb17c07e39b3d3f
 # than installed. Rebuild, republish under a new tag, and update the URL and
 # this hash together.
 WINE_11_21_SHA256 = "4f74e8676b4f40d4e4fc24e610187c2a6bb16a135b9cf538edf1b4f5de9523e3"
+
+# The same patch set on Wine 12.0-rc1, the new default, pinned by content:
+# a release-candidate build of the fork's Affinity-on-Linux tree (172 patches,
+# including maximized-window placement, pointer visibility and rounded-corner
+# fixes). Wine 11.21 stays offered as the stable fallback. A tarball that is
+# not this one is refused rather than installed. Rebuild, republish under a
+# new tag, and update the URL and this hash together.
+WINE_12_0_SHA256 = "45d79286226a9e8ef57b8247071e9070875dd028abd0190bfdd29e07a4b75cc2"
 
 # vkd3d-proton (Affinity's D3D12), pinned the same way. The installer used to
 # take whatever release was newest on GitHub, so new installs got each one the
@@ -5646,20 +5654,43 @@ class AffinityInstallerGUI(QMainWindow):
         # Create button group to ensure only one radio button is selected at a time
         button_group = QButtonGroup(dialog)
 
-        # Wine 11.21 option - clean frame with radio button and description (Recommended)
+        # Wine 12.0-rc1 option - clean frame with radio button and description (Recommended)
+        wine_120_frame = QFrame()
+        wine_120_frame.setObjectName("optionFrame")
+        wine_120_layout = QVBoxLayout(wine_120_frame)
+        wine_120_layout.setContentsMargins(12, 10, 12, 10)
+        wine_120_layout.setSpacing(6)
+        wine_120_radio = QRadioButton("Wine 12.0 (Recommended)")
+        wine_120_radio.setChecked(True)
+        wine_120_radio.setSizePolicy(
+            QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Minimum
+        )
+        wine_120_layout.addWidget(wine_120_radio)
+        wine_120_desc = QLabel(
+            "Release candidate: the full Affinity patch set on Wine 12.0-rc1 -- everything the 11.21 build has, plus maximized-window placement, pointer visibility and rounded-corner fixes."
+        )
+        wine_120_desc.setObjectName("optionDescription")
+        wine_120_desc.setWordWrap(True)
+        wine_120_desc.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum
+        )
+        wine_120_layout.addWidget(wine_120_desc)
+        options_layout.addWidget(wine_120_frame)
+        button_group.addButton(wine_120_radio, 0)
+
+        # Wine 11.21 option - clean frame with radio button and description
         wine_1121_frame = QFrame()
         wine_1121_frame.setObjectName("optionFrame")
         wine_1121_layout = QVBoxLayout(wine_1121_frame)
         wine_1121_layout.setContentsMargins(12, 10, 12, 10)
         wine_1121_layout.setSpacing(6)
-        wine_1121_radio = QRadioButton("Wine 11.21 (Recommended)")
-        wine_1121_radio.setChecked(True)
+        wine_1121_radio = QRadioButton("Wine 11.21")
         wine_1121_radio.setSizePolicy(
             QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Minimum
         )
         wine_1121_layout.addWidget(wine_1121_radio)
         wine_1121_desc = QLabel(
-            "Latest build with the full Affinity patch set on Wine 11.21: Direct2D throughput and brush-latency fixes, Vulkan and OpenGL presentation fixes, OpenCL event dispatcher, pen pressure, plus color, printing, login and installer fixes."
+            "Stable fallback: the same Affinity patch set on Wine 11.21, for if 12.0-rc1 has issues."
         )
         wine_1121_desc.setObjectName("optionDescription")
         wine_1121_desc.setWordWrap(True)
@@ -5668,30 +5699,7 @@ class AffinityInstallerGUI(QMainWindow):
         )
         wine_1121_layout.addWidget(wine_1121_desc)
         options_layout.addWidget(wine_1121_frame)
-        button_group.addButton(wine_1121_radio, 0)
-
-        # Wine 11.20 option - clean frame with radio button and description
-        wine_1120_frame = QFrame()
-        wine_1120_frame.setObjectName("optionFrame")
-        wine_1120_layout = QVBoxLayout(wine_1120_frame)
-        wine_1120_layout.setContentsMargins(12, 10, 12, 10)
-        wine_1120_layout.setSpacing(6)
-        wine_1120_radio = QRadioButton("Wine 11.20")
-        wine_1120_radio.setSizePolicy(
-            QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Minimum
-        )
-        wine_1120_layout.addWidget(wine_1120_radio)
-        wine_1120_desc = QLabel(
-            "Previous build: the same Affinity patch set on Wine 11.20. Fallback if 11.21 has issues."
-        )
-        wine_1120_desc.setObjectName("optionDescription")
-        wine_1120_desc.setWordWrap(True)
-        wine_1120_desc.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum
-        )
-        wine_1120_layout.addWidget(wine_1120_desc)
-        options_layout.addWidget(wine_1120_frame)
-        button_group.addButton(wine_1120_radio, 1)
+        button_group.addButton(wine_1121_radio, 1)
 
         # Add scroll area to main layout with stretch factor
         main_layout.addWidget(scroll_area, 1)
@@ -5731,10 +5739,10 @@ class AffinityInstallerGUI(QMainWindow):
         # Get result
         result = dialog.exec()
         if result == QDialog.DialogCode.Accepted:
-            if wine_1121_radio.isChecked():
-                self.question_dialog_response = "Wine 11.21 (Recommended)"
-            elif wine_1120_radio.isChecked():
-                self.question_dialog_response = "Wine 11.20"
+            if wine_120_radio.isChecked():
+                self.question_dialog_response = "Wine 12.0 (Recommended)"
+            elif wine_1121_radio.isChecked():
+                self.question_dialog_response = "Wine 11.21"
         else:
             # User cancelled - return "Cancel" to match expected format
             self.question_dialog_response = "Cancel"
@@ -5747,7 +5755,7 @@ class AffinityInstallerGUI(QMainWindow):
         is_wine_version_dialog = (
             "Wine Version" in title
             or "Wine version" in title
-            or any(btn.startswith("Wine 11.") for btn in buttons)
+            or any(btn.startswith("Wine 1") for btn in buttons)
         )
         if is_wine_version_dialog:
             self._show_wine_version_dialog_safe()
@@ -5983,7 +5991,7 @@ class AffinityInstallerGUI(QMainWindow):
         return self.get_wine_dir() / "bin" / binary
 
     def get_current_wine_version(self):
-        """Get the current ElementalWarrior Wine version (such as 11.20 or 11.21)"""
+        """Get the current ElementalWarrior Wine version (such as 11.21 or 12.0)"""
         # Try regular wine first
         wine = self.get_wine_path("wine")
         wine_staging = self.get_wine_path("wine-staging")
@@ -6004,9 +6012,11 @@ class AffinityInstallerGUI(QMainWindow):
                                 return "9.14"
                             elif version.startswith("10."):
                                 return "10.10"
-                            elif version in ("11.16", "11.18", "11.19", "11.20", "11.21"):
+                            elif version in ("11.16", "11.18", "11.19", "11.20", "11.21", "12.0"):
                                 return version
                             elif version.startswith("11."):
+                                return version
+                            elif version.startswith("12."):
                                 return version
                 except Exception:
                     continue
@@ -6918,7 +6928,7 @@ class AffinityInstallerGUI(QMainWindow):
             self.log(
                 f"winetricks is running on Wine {major}.x. Wine 11+ new WoW64 mode is "
                 "known to hang the .NET installers — if a component stalls, switch "
-                "to the other Wine version (11.20 / 11.21) and try again.",
+                "to the other Wine version (11.21 / 12.0-rc1) and try again.",
                 "warning",
             )
         return major
@@ -7265,7 +7275,7 @@ class AffinityInstallerGUI(QMainWindow):
         self.log(".NET Framework 4.8 is not installed in the Wine prefix.", "error")
         self.log("Affinity's SetupUI.exe crashes without it, which matches the JIT/debugger failures seen on Ubuntu.", "info")
         if self.is_ubuntu_family_distro():
-            self.log("Ubuntu-family systems use Wine 11.21 by default; if winetricks stalls on the Wine 11 new WoW64 path, switch to Wine 11.20 and try again.", "info")
+            self.log("Ubuntu-family systems use Wine 12.0-rc1 by default; if winetricks stalls, switch to Wine 11.21 and try again.", "info")
         self.log("Aborting before launching the Affinity installer.", "info")
         return False
 
@@ -10195,18 +10205,18 @@ class AffinityInstallerGUI(QMainWindow):
 
     def get_recommended_wine_version(self):
         """Return the preferred bundled Wine version for the current distro"""
-        return "11.21"
+        return "12.0"
 
     def get_wine_version_dialog_options(self):
         """Return Wine version labels and descriptions for UI prompts"""
         return [
             (
-                "Wine 11.21 (Recommended)",
-                "Latest build with the full Affinity patch set on Wine 11.21: Direct2D throughput and brush-latency fixes, Vulkan and OpenGL presentation fixes, OpenCL event dispatcher, pen pressure, plus color, printing, login and installer fixes."
+                "Wine 12.0 (Recommended)",
+                "Release candidate: the full Affinity patch set on Wine 12.0-rc1 -- everything the 11.21 build has (Direct2D throughput and brush-latency fixes, Vulkan and OpenGL presentation fixes, OpenCL event dispatcher, pen pressure, color, printing, login and installer fixes) plus maximized-window placement, pointer visibility and rounded-corner fixes."
             ),
             (
-                "Wine 11.20",
-                "Previous build: the same Affinity patch set on Wine 11.20. Fallback if 11.21 has issues."
+                "Wine 11.21",
+                "Stable fallback: the same Affinity patch set on Wine 11.21. Fallback if 12.0-rc1 has issues."
             ),
         ]
 
@@ -10224,6 +10234,8 @@ class AffinityInstallerGUI(QMainWindow):
         """Map a dialog label back to an internal Wine version"""
         if not wine_choice:
             return None
+        if wine_choice.startswith("Wine 12.0"):
+            return "12.0"
         if wine_choice.startswith("Wine 11.21"):
             return "11.21"
         if wine_choice.startswith("Wine 11.20"):
@@ -10469,7 +10481,7 @@ class AffinityInstallerGUI(QMainWindow):
                 "reports an unsupported graphics card.\n\n"
                 "Recommended: Yes.\n\n"
                 "About OpenCL: with Yes, Affinity can also use OpenCL "
-                "acceleration on the recommended Wine 11.21. On Wine 11.11 to "
+                "acceleration on the recommended Wine 12.0-rc1. On Wine 11.11 to "
                 "11.18 OpenCL stays switched off whichever you choose, because "
                 "there it made Affinity hang at startup; builds from 11.19 carry the fix.\n\n"
                 "You can change this later.",
@@ -10667,16 +10679,16 @@ class AffinityInstallerGUI(QMainWindow):
         wine_version = self.show_question_dialog(
             "Choose Wine Version",
             "Which Wine version would you like to install?\n\n"
-            "• Wine 11.21 (Recommended) - Latest build with the full Affinity patch set on Wine 11.21: Direct2D throughput and brush-latency fixes, Vulkan and OpenGL presentation fixes, OpenCL event dispatcher, pen pressure, plus color, printing, login and installer fixes.\n"
-            "• Wine 11.20 - Previous build: the same Affinity patch set on Wine 11.20. Fallback if 11.21 has issues.\n\n"
+            "• Wine 12.0 (Recommended) - Release candidate: the full Affinity patch set on Wine 12.0-rc1 -- everything the 11.21 build has, plus maximized-window placement, pointer visibility and rounded-corner fixes.\n"
+            "• Wine 11.21 - Stable fallback: the same Affinity patch set on Wine 11.21, for if 12.0-rc1 has issues.\n\n"
             "Note: You can switch versions later by running 'Setup Wine Environment' again.",
-            ["Wine 11.21 (Recommended)", "Wine 11.20"],
+            ["Wine 12.0 (Recommended)", "Wine 11.21"],
         )
 
-        if wine_version == "Wine 11.21 (Recommended)":
+        if wine_version == "Wine 12.0 (Recommended)":
+            wine_version_choice = "12.0"
+        elif wine_version == "Wine 11.21":
             wine_version_choice = "11.21"
-        elif wine_version == "Wine 11.20":
-            wine_version_choice = "11.20"
         else:
             self.log("Wine setup cancelled", "warning")
             self.end_operation()
@@ -12950,13 +12962,14 @@ class AffinityInstallerGUI(QMainWindow):
         self.log(f"All dependencies installed for {distro_name}", "success")
         return True
 
-    def setup_wine(self, wine_version="11.21"):
+    def setup_wine(self, wine_version="12.0"):
         """Setup Wine environment - installs custom Wine with the Affinity patches
 
         Args:
-            wine_version: "11.21" (recommended) or "11.20", both with the full
-                          patch set; "11.18" (login fix + performance patches)
-                          is still installable but no longer offered
+            wine_version: "12.0" (Wine 12.0-rc1, recommended) or "11.21" (the
+                          stable fallback), both with the full patch set;
+                          "11.18" (login fix + performance patches) and
+                          "11.20" are still installable but no longer offered
         """
         self.start_operation("Setting up Wine environment")
         # The steps below share the bar by how long they take: the download a
@@ -14930,7 +14943,7 @@ class AffinityInstallerGUI(QMainWindow):
                     "error",
                 )
                 self.log(
-                    "If this repeats, switch to the other Wine version (11.20 / 11.21) and try again (Wine 11+ new WoW64 hangs winetricks).",
+                    "If this repeats, switch to the other Wine version (11.21 / 12.0-rc1) and try again (Wine 11+ new WoW64 hangs winetricks).",
                     "warning",
                 )
             else:
@@ -14957,16 +14970,16 @@ class AffinityInstallerGUI(QMainWindow):
         wine_version = self.show_question_dialog(
             "Choose Wine Version",
             "Which Wine version would you like to install?\n\n"
-            "• Wine 11.21 (Recommended) - Latest build with the full Affinity patch set on Wine 11.21: Direct2D throughput and brush-latency fixes, Vulkan and OpenGL presentation fixes, OpenCL event dispatcher, pen pressure, plus color, printing, login and installer fixes.\n"
-            "• Wine 11.20 - Previous build: the same Affinity patch set on Wine 11.20. Fallback if 11.21 has issues.\n\n"
+            "• Wine 12.0 (Recommended) - Release candidate: the full Affinity patch set on Wine 12.0-rc1 -- everything the 11.21 build has, plus maximized-window placement, pointer visibility and rounded-corner fixes.\n"
+            "• Wine 11.21 - Stable fallback: the same Affinity patch set on Wine 11.21, for if 12.0-rc1 has issues.\n\n"
             "Note: You can switch versions later by running this setup again.",
-            ["Wine 11.21 (Recommended)", "Wine 11.20"],
+            ["Wine 12.0 (Recommended)", "Wine 11.21"],
         )
 
-        if wine_version == "Wine 11.21 (Recommended)":
+        if wine_version == "Wine 12.0 (Recommended)":
+            wine_version_choice = "12.0"
+        elif wine_version == "Wine 11.21":
             wine_version_choice = "11.21"
-        elif wine_version == "Wine 11.20":
-            wine_version_choice = "11.20"
         else:
             self.log("Wine setup cancelled", "warning")
             return
@@ -14985,7 +14998,7 @@ class AffinityInstallerGUI(QMainWindow):
         """Get Wine version configuration (URL, filename, SHA-256, etc.)
 
         Args:
-            wine_version: "11.18", "11.19", "11.20" or "11.21"
+            wine_version: "12.0" (Wine 12.0-rc1, recommended), "11.21" or "11.20"
 
         Returns:
             dict with wine_url, wine_file_name, wine_sha256, wine_dir_name, wine_dir_pattern, archive_format, wine_display_name
@@ -15023,7 +15036,19 @@ class AffinityInstallerGUI(QMainWindow):
                 "archive_format": "xz",
                 "wine_display_name": "Wine 11.20 (full Affinity patch set)",
             }
-        else:  # Default to 11.21
+        elif wine_version == "12.0":
+            return {
+                # POC SOURCE -- the fork's release of the Affinity patch set on
+                # Wine 12.0-rc1 (repo: Affinity-on-Linux-Wine-Builder).
+                "wine_url": "https://github.com/jfacemyer/Affinity-on-Linux-Wine-Builder/releases/download/12.0-rc1-r5/ElementalWarrior-wine-12.0-rc1.tar.xz",
+                "wine_file_name": "ElementalWarrior-wine-12.0-rc1.tar.xz",
+                "wine_sha256": WINE_12_0_SHA256,
+                "wine_dir_name": "ElementalWarriorWine",
+                "wine_dir_pattern": "ElementalWarrior-wine-12.0-rc1*",
+                "archive_format": "xz",
+                "wine_display_name": "Wine 12.0-rc1 (release candidate - full Affinity patch set)",
+            }
+        elif wine_version == "11.21":
             return {
                 # POC SOURCE -- the fork's release of the 11.21 patch set.
                 "wine_url": "https://github.com/jfacemyer/Affinity-Wine-Builder/releases/download/11.21-r6/ElementalWarrior-wine-11.21.tar.xz",
@@ -15032,14 +15057,16 @@ class AffinityInstallerGUI(QMainWindow):
                 "wine_dir_name": "ElementalWarriorWine",
                 "wine_dir_pattern": "ElementalWarrior-wine-11.21*",
                 "archive_format": "xz",
-                "wine_display_name": "Wine 11.21 (Latest - full Affinity patch set)",
+                "wine_display_name": "Wine 11.21 (stable fallback - full Affinity patch set)",
             }
+        else:  # Anything else (older mapped choices) falls back to the 11.21 build
+            return self._pinned_wine_version_config("11.21")
 
     def _download_wine_to_cache(self, wine_version, cache_dir):
         """Download a Wine version to cache directory
 
         Args:
-            wine_version: "11.20" or "11.21"
+            wine_version: "11.21" or "12.0"
             cache_dir: Path to cache directory
 
         Returns:
@@ -15139,7 +15166,7 @@ class AffinityInstallerGUI(QMainWindow):
         cache_dir = Path(self.directory) / "Wine-Switch"
         cache_dir.mkdir(parents=True, exist_ok=True)
 
-        all_versions = ["11.20", "11.21"]
+        all_versions = ["11.21", "12.0"]
 
         self.log(
             "\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -15260,11 +15287,11 @@ class AffinityInstallerGUI(QMainWindow):
         except Exception as e:
             self.log(f"Error checking DXVK/vkd3d-proton updates: {e}", "warning")
 
-    def _setup_wine_switch(self, wine_version="11.21"):
+    def _setup_wine_switch(self, wine_version="12.0"):
         """Setup Wine binary only - for switching versions without reconfiguration
 
         Args:
-            wine_version: "11.20" or "11.21" (recommended)
+            wine_version: "11.21" or "12.0" (recommended)
         """
         try:
             # Get Wine version configuration
@@ -15509,16 +15536,16 @@ class AffinityInstallerGUI(QMainWindow):
         wine_version = self.show_question_dialog(
             "Choose Wine Version",
             "Which Wine version would you like to install?\n\n"
-            "• Wine 11.21 (Recommended) - Latest build with the full Affinity patch set on Wine 11.21: Direct2D throughput and brush-latency fixes, Vulkan and OpenGL presentation fixes, OpenCL event dispatcher, pen pressure, plus color, printing, login and installer fixes.\n"
-            "• Wine 11.20 - Previous build: the same Affinity patch set on Wine 11.20. Fallback if 11.21 has issues.\n\n"
+            "• Wine 12.0 (Recommended) - Release candidate: the full Affinity patch set on Wine 12.0-rc1 -- everything the 11.21 build has, plus maximized-window placement, pointer visibility and rounded-corner fixes.\n"
+            "• Wine 11.21 - Stable fallback: the same Affinity patch set on Wine 11.21, for if 12.0-rc1 has issues.\n\n"
             "Note: This will replace your current Wine installation.",
-            ["Wine 11.21 (Recommended)", "Wine 11.20"],
+            ["Wine 12.0 (Recommended)", "Wine 11.21"],
         )
 
-        if wine_version == "Wine 11.21 (Recommended)":
+        if wine_version == "Wine 12.0 (Recommended)":
+            wine_version_choice = "12.0"
+        elif wine_version == "Wine 11.21":
             wine_version_choice = "11.21"
-        elif wine_version == "Wine 11.20":
-            wine_version_choice = "11.20"
         else:
             self.log("Wine version switch cancelled", "warning")
             return
@@ -15843,7 +15870,7 @@ Would you like to continue with {distro_name} anyway?"""
                             "info",
                         )
                         self.log(
-                            "Close the installer, switch to the other Wine version (11.20 / 11.21), then try again.",
+                            "Close the installer, switch to the other Wine version (11.21 / 12.0-rc1), then try again.",
                             "warning",
                         )
                     else:

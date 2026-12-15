@@ -1,0 +1,5 @@
+# wine build name|major|minor|opencl deadlock
+ElementalWarrior-wine-11.18|11|18|true
+ElementalWarrior-wine-11.19|11|19|false
+ElementalWarrior-wine-11.21|11|21|false
+system wine|||

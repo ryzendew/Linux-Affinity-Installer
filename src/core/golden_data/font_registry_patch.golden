@@ -1,0 +1,15 @@
+Windows Registry Editor Version 5.00
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows NT\CurrentVersion\Fonts]
+"Arial Bold (TrueType)"="arialbd.ttf"
+"Z\"q\\x"="quote\\test.ttf"
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Fonts]
+"Arial Bold (TrueType)"="arialbd.ttf"
+"Z\"q\\x"="quote\\test.ttf"
+"A Font (TrueType)"=-
+"B Font (TrueType)"=-
+
+[HKEY_CURRENT_USER\Software\Wine\Fonts\External Fonts]
+"Ext Foreign"=-
+
